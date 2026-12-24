@@ -1,0 +1,381 @@
+// Package app wires config, the strategy API client, one exchange adapter,
+// the local state store and the execution engine into a controllable runtime
+// shared by the GUI and the CLI.
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/zd89jhkf25-oss/strategy-trader-go/internal/api"
+	"github.com/zd89jhkf25-oss/strategy-trader-go/internal/config"
+	"github.com/zd89jhkf25-oss/strategy-trader-go/internal/engine"
+	"github.com/zd89jhkf25-oss/strategy-trader-go/internal/exchange"
+	statestore "github.com/zd89jhkf25-oss/strategy-trader-go/internal/state"
+)
+
+type Runtime struct {
+	mu      sync.Mutex
+	cfgPath string
+	cfg     *config.Config
+	api     *api.Client
+	ex      exchange.Exchange
+	st      *statestore.Store
+	eng     *engine.Engine
+	cancel  context.CancelFunc
+	running bool
+	lastErr string
+
+	stateDir string
+	logs     *LogRing
+}
+
+// New builds a runtime from a loaded config. stateDir defaults to
+// <config dir>/data.
+func New(cfgPath string, cfg *config.Config, logs *LogRing) (*Runtime, error) {
+	if cfg == nil {
+		return nil, errors.New("nil config")
+	}
+	if logs == nil {
+		logs = NewLogRing(500)
+	}
+	cl, err := api.New(cfg.Server.BaseURL, cfg.Server.Token, nil)
+	if err != nil {
+		return nil, fmt.Errorf("server: %w", err)
+	}
+	ex, err := exchange.New(exchange.Config{
+		Name: cfg.Exchange.Name, APIKey: cfg.Exchange.APIKey,
+		APISecret: cfg.Exchange.APISecret, Passphrase: cfg.Exchange.Passphrase,
+		BaseURL: cfg.Exchange.BaseURL,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("exchange: %w", err)
+	}
+	dir := filepath.Dir(cfgPath)
+	stateDir := filepath.Join(dir, cfg.DataDir())
+	st, err := statestore.Open(stateDir)
+	if err != nil {
+		return nil, fmt.Errorf("state: %w", err)
+	}
+	eng, err := engine.New(engine.Config{
+		StrategyID:            cfg.Strategy,
+		ExchangeName:          cfg.Exchange.Name,
+		DryRun:                cfg.Trading.DryRun,
+		MaxLeverage:           cfg.Trading.MaxLeverage,
+		MaxTotalNotionalUSDT:  cfg.Trading.MaxTotalNotionalUSDT,
+		PerSymbolNotionalUSDT: cfg.PerSymbolNotionalUSDT(),
+		FixedQtyBase:          cfg.Trading.FixedQtyBase,
+		PollInterval:          time.Duration(cfg.Trading.PollIntervalSec) * time.Second,
+		OnExpire:              cfg.Trading.OnExpire,
+	}, st, ex, cl)
+	if err != nil {
+		st.Close()
+		return nil, fmt.Errorf("engine: %w", err)
+	}
+	return &Runtime{
+		cfgPath: cfgPath, cfg: cfg, api: cl, ex: ex, st: st, eng: eng,
+		stateDir: stateDir, logs: logs,
+	}, nil
+}
+
+// ReloadConfig re-reads the config file and rebuilds the runtime pieces.
+// It refuses while running.
+func (r *Runtime) ReloadConfig() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.running {
+		return errors.New("stop the trader before changing the configuration")
+	}
+	cfg, err := config.Load(r.cfgPath)
+	if err != nil {
+		return err
+	}
+	cl, err := api.New(cfg.Server.BaseURL, cfg.Server.Token, nil)
+	if err != nil {
+		return err
+	}
+	ex, err := exchange.New(exchange.Config{
+		Name: cfg.Exchange.Name, APIKey: cfg.Exchange.APIKey,
+		APISecret: cfg.Exchange.APISecret, Passphrase: cfg.Exchange.Passphrase,
+		BaseURL: cfg.Exchange.BaseURL,
+	})
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(r.cfgPath)
+	st, err := statestore.Open(filepath.Join(dir, cfg.DataDir()))
+	if err != nil {
+		return err
+	}
+	eng, err := engine.New(engine.Config{
+		StrategyID:            cfg.Strategy,
+		ExchangeName:          cfg.Exchange.Name,
+		DryRun:                cfg.Trading.DryRun,
+		MaxLeverage:           cfg.Trading.MaxLeverage,
+		MaxTotalNotionalUSDT:  cfg.Trading.MaxTotalNotionalUSDT,
+		PerSymbolNotionalUSDT: cfg.PerSymbolNotionalUSDT(),
+		FixedQtyBase:          cfg.Trading.FixedQtyBase,
+		PollInterval:          time.Duration(cfg.Trading.PollIntervalSec) * time.Second,
+		OnExpire:              cfg.Trading.OnExpire,
+	}, st, ex, cl)
+	if err != nil {
+		st.Close()
+		return err
+	}
+	r.st.Close()
+	r.cfg, r.api, r.ex, r.st, r.eng = cfg, cl, ex, st, eng
+	return nil
+}
+
+func (r *Runtime) Config() *config.Config {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.cfg
+}
+
+func (r *Runtime) Running() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.running
+}
+
+func (r *Runtime) LastError() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.lastErr
+}
+
+// Start launches the engine polling loop in the background.
+func (r *Runtime) Start() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.running {
+		return errors.New("already running")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	r.cancel = cancel
+	r.running = true
+	r.lastErr = ""
+	go r.eng.Run(ctx)
+	return nil
+}
+
+// Stop cancels the polling loop.
+func (r *Runtime) Stop() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.cancel != nil {
+		r.cancel()
+		r.cancel = nil
+	}
+	r.running = false
+}
+
+// StepOnce runs one poll-and-execute cycle.
+func (r *Runtime) StepOnce(ctx context.Context) error {
+	err := r.eng.Step(ctx)
+	r.setStepErr(err)
+	return err
+}
+
+func (r *Runtime) setStepErr(err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err != nil {
+		r.lastErr = err.Error()
+	} else {
+		r.lastErr = ""
+	}
+}
+
+// Flatten is the emergency reduce-only flatten.
+func (r *Runtime) Flatten(ctx context.Context) error {
+	return r.eng.Flatten(ctx)
+}
+
+// Snapshot aggregates engine state, equity and runtime flags for the UI.
+type Snapshot struct {
+	Running      bool                `json:"running"`
+	DryRun       bool                `json:"dry_run"`
+	Exchange     string              `json:"exchange"`
+	Strategy     string              `json:"strategy"`
+	Status       string              `json:"status"`
+	AppliedSeq   int64               `json:"applied_seq"`
+	BarCloseTime *time.Time          `json:"bar_close_time,omitempty"`
+	ExpiresAt    *time.Time          `json:"expires_at,omitempty"`
+	GraceUntil   *time.Time          `json:"grace_until,omitempty"`
+	Targets      []engineTarget      `json:"targets"`
+	Positions    map[string]position `json:"positions"`
+	RecentOrders []orderIntent       `json:"recent_orders"`
+	Equity       *string             `json:"equity,omitempty"`
+	LastError    string              `json:"last_error,omitempty"`
+}
+
+type engineTarget struct {
+	Symbol    string  `json:"symbol"`
+	TargetPos int     `json:"target_pos"`
+	Weight    float64 `json:"weight"`
+}
+
+type position struct {
+	Symbol  string `json:"symbol"`
+	Side    int    `json:"side"`
+	Qty     string `json:"qty"`
+	EntryPx string `json:"entry_px"`
+}
+
+type orderIntent struct {
+	ClientOrderID string `json:"client_order_id"`
+	Symbol        string `json:"symbol"`
+	Side          string `json:"side"`
+	Qty           string `json:"qty"`
+	ReduceOnly    bool   `json:"reduce_only"`
+	Reason        string `json:"reason"`
+	Status        string `json:"status"`
+	AvgPrice      string `json:"avg_price,omitempty"`
+	CreatedAt     string `json:"created_at"`
+}
+
+func (r *Runtime) Snapshot(ctx context.Context) Snapshot {
+	r.mu.Lock()
+	cfg := r.cfg
+	running, lastErr := r.running, r.lastErr
+	eng := r.eng
+	ex := r.ex
+	r.mu.Unlock()
+
+	snap, _ := eng.Snapshot(ctx)
+	out := Snapshot{
+		Running: running, DryRun: cfg.Trading.DryRun,
+		Exchange: cfg.Exchange.Name, Strategy: cfg.Strategy,
+		Status: snap.Status, AppliedSeq: snap.AppliedSeq,
+		LastError: lastErr,
+	}
+	if !snap.BarCloseTime.IsZero() {
+		out.BarCloseTime = &snap.BarCloseTime
+	}
+	if snap.ExpiresAt != nil {
+		out.ExpiresAt = snap.ExpiresAt
+	}
+	if snap.GraceUntil != nil {
+		out.GraceUntil = snap.GraceUntil
+	}
+	for _, t := range snap.Targets {
+		out.Targets = append(out.Targets, engineTarget{Symbol: t.Symbol, TargetPos: t.TargetPos, Weight: t.Weight})
+	}
+	out.Positions = map[string]position{}
+	for sym, p := range snap.Positions {
+		out.Positions[sym] = position{Symbol: sym, Side: p.Side, Qty: p.Qty, EntryPx: p.EntryPx}
+	}
+	for _, i := range snap.RecentIntents {
+		out.RecentOrders = append(out.RecentOrders, orderIntent{
+			ClientOrderID: i.ClientOrderID, Symbol: i.Symbol, Side: i.Side, Qty: i.Qty,
+			ReduceOnly: i.ReduceOnly, Reason: i.Reason, Status: i.Status, AvgPrice: i.AvgPrice,
+			CreatedAt: i.CreatedAt.Format(time.RFC3339),
+		})
+	}
+	if !cfg.Trading.DryRun {
+		ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		if eq, err := ex.Balance(ctx); err == nil {
+			v := eq.StringFixed(2)
+			out.Equity = &v
+		}
+		cancel()
+	}
+	return out
+}
+
+// Logs returns the tail of the in-process log ring.
+func (r *Runtime) Logs() []string { return r.logs.Tail() }
+
+func (r *Runtime) Close() {
+	r.Stop()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.st != nil {
+		r.st.Close()
+	}
+}
+
+// VerifyStep is one connectivity self-check result.
+type VerifyStep struct {
+	Name   string `json:"name"`
+	OK     bool   `json:"ok"`
+	Detail string `json:"detail"`
+}
+
+// VerifyResult is the combined self-check outcome.
+type VerifyResult struct {
+	OK    bool         `json:"ok"`
+	Steps []VerifyStep `json:"steps"`
+}
+
+// Verify checks the service token, the subscription binding and the
+// exchange credentials with read-only calls.
+func (r *Runtime) Verify(ctx context.Context) VerifyResult {
+	res := VerifyResult{OK: true}
+	r.mu.Lock()
+	cl, ex, cfg := r.api, r.ex, r.cfg
+	r.mu.Unlock()
+
+	step := func(name string, fn func() (string, error)) VerifyStep {
+		detail, err := fn()
+		s := VerifyStep{Name: name, OK: err == nil, Detail: detail}
+		if err != nil {
+			s.Detail = err.Error()
+			res.OK = false
+		}
+		res.Steps = append(res.Steps, s)
+		return s
+	}
+
+	step("api_token", func() (string, error) {
+		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		me, err := cl.Me(cctx)
+		if err != nil {
+			return "", err
+		}
+		sub := me.Subscription
+		if me.StrategyID != cfg.Strategy {
+			return "", fmt.Errorf("token is bound to strategy %q, config says %q", me.StrategyID, cfg.Strategy)
+		}
+		detail := fmt.Sprintf("subscription %s", sub.Status)
+		if sub.ExpiresAt != nil {
+			detail += " until " + sub.ExpiresAt.Format("2006-01-02")
+		}
+		if !sub.Active {
+			return detail, fmt.Errorf("subscription is not active (%s)", sub.Status)
+		}
+		return detail, nil
+	})
+
+	step("strategy_state", func() (string, error) {
+		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		st, err := cl.State(cctx, cfg.Strategy)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("seq=%d bar=%s symbols=%d", st.Seq, st.BarCloseTime.Format("2006-01-02 15:04"), len(st.Symbols)), nil
+	})
+
+	step("exchange", func() (string, error) {
+		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		eq, err := ex.Balance(cctx)
+		if err != nil {
+			return "", err
+		}
+		return "equity " + eq.StringFixed(2) + " USDT", nil
+	})
+
+	return res
+}
+
+// MkdirState ensures the data directory exists (call after New).
+func (r *Runtime) StateDir() string { return r.stateDir }
