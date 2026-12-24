@@ -1,0 +1,2127 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>策略交易客户端</title>
+<style>
+  /* ============================= design tokens ============================= */
+  :root {
+    --bg: #0b0f17;
+    --bg-raise: #121a28;
+    --bg-inset: #0c1322;
+    --bg-deep: #070b12;
+    --border: rgba(148, 163, 184, 0.14);
+    --border-strong: rgba(148, 163, 184, 0.28);
+    --text: #e8eef7;
+    --text-2: #9aa8bc;
+    --text-3: #64748b;
+    --accent: #7cc4ff;
+    --accent-dim: rgba(124, 196, 255, 0.12);
+    --green: #4ade80;
+    --green-dim: rgba(74, 222, 128, 0.12);
+    --red: #f87171;
+    --red-dim: rgba(248, 113, 113, 0.12);
+    --orange: #fb923c;
+    --orange-dim: rgba(251, 146, 60, 0.14);
+    --yellow: #facc15;
+    --gray: #9aa8bc;
+    --gray-dim: rgba(148, 163, 184, 0.12);
+    --r-sm: 6px;
+    --r-md: 8px;
+    --r-lg: 12px;
+    --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+      "Helvetica Neue", Arial, "PingFang SC", "Hiragino Sans GB",
+      "Microsoft YaHei", sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas,
+      "Liberation Mono", monospace;
+    --tr: 0.15s ease;
+  }
+
+  /* ============================= base ============================= */
+  * {
+    box-sizing: border-box;
+  }
+
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+  }
+
+  body {
+    background:
+      radial-gradient(1100px 700px at 85% -10%, rgba(124, 196, 255, 0.05), transparent 60%),
+      radial-gradient(900px 600px at -10% 110%, rgba(74, 222, 128, 0.03), transparent 55%),
+      var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #233047;
+    border-radius: 5px;
+    border: 2px solid var(--bg);
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .hidden {
+    display: none !important;
+  }
+
+  .mono {
+    font-family: var(--font-mono);
+  }
+
+  .dim {
+    color: var(--text-3);
+  }
+
+  /* ============================= header ============================= */
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    display: flex;
+    align-items: center;
+    gap: 22px;
+    height: 54px;
+    padding: 0 20px;
+    background: rgba(11, 15, 23, 0.86);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 600;
+    font-size: 15px;
+    letter-spacing: 0.2px;
+    white-space: nowrap;
+  }
+
+  .brand-mark {
+    width: 9px;
+    height: 9px;
+    border-radius: 3px;
+    background: linear-gradient(135deg, var(--accent), #3b82f6);
+    flex: none;
+  }
+
+  nav {
+    display: flex;
+    gap: 4px;
+    height: 100%;
+  }
+
+  .tab {
+    appearance: none;
+    background: none;
+    border: none;
+    color: var(--text-2);
+    font: inherit;
+    font-size: 13.5px;
+    padding: 0 14px;
+    height: 100%;
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+    transition: color var(--tr);
+  }
+
+  .tab:hover {
+    color: var(--text);
+  }
+
+  .tab.active {
+    color: var(--accent);
+    border-bottom-color: var(--accent);
+  }
+
+  .header-right {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .run-indicator {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    color: var(--text-2);
+    padding-right: 12px;
+    margin-right: 4px;
+    border-right: 1px solid var(--border);
+    white-space: nowrap;
+  }
+
+  /* ============================= status dots ============================= */
+  .dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    display: inline-block;
+    flex: none;
+  }
+
+  .dot.ok {
+    background: var(--green);
+  }
+
+  .dot.warn {
+    background: var(--orange);
+  }
+
+  .dot.yellow {
+    background: var(--yellow);
+  }
+
+  .dot.err {
+    background: var(--red);
+  }
+
+  .dot.gray {
+    background: var(--text-3);
+  }
+
+  .dot.pulse {
+    position: relative;
+  }
+
+  .dot.pulse::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: var(--green);
+    animation: dot-pulse 2.2s ease-out infinite;
+  }
+
+  @keyframes dot-pulse {
+    0% {
+      transform: scale(1);
+      opacity: 0.55;
+    }
+    80%,
+    100% {
+      transform: scale(2.6);
+      opacity: 0;
+    }
+  }
+
+  /* ============================= layout ============================= */
+  main {
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 18px 20px 48px;
+  }
+
+  .view {
+    display: none;
+  }
+
+  .view.active {
+    display: block;
+    animation: view-in 0.18s ease;
+  }
+
+  @keyframes view-in {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  .banner {
+    padding: 10px 14px;
+    border-radius: var(--r-md);
+    font-size: 13px;
+    margin: 0 0 14px;
+    border: 1px solid;
+    word-break: break-word;
+  }
+
+  .banner-err {
+    color: var(--red);
+    background: var(--red-dim);
+    border-color: rgba(248, 113, 113, 0.3);
+  }
+
+  .banner-warn {
+    color: var(--orange);
+    background: var(--orange-dim);
+    border-color: rgba(251, 146, 60, 0.35);
+  }
+
+  /* ============================= cards ============================= */
+  .card {
+    background: var(--bg-raise);
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    padding: 16px;
+    margin-bottom: 14px;
+  }
+
+  .card h3 {
+    margin: 0 0 12px;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.3px;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .card h3::before {
+    content: '';
+    width: 3px;
+    height: 13px;
+    border-radius: 2px;
+    background: var(--accent);
+    flex: none;
+  }
+
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+
+  .cards .card {
+    margin-bottom: 0;
+  }
+
+  .stat {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 12px 14px;
+    min-height: 80px;
+  }
+
+  .stat-label {
+    font-size: 12px;
+    color: var(--text-3);
+    letter-spacing: 0.3px;
+  }
+
+  .stat-value {
+    font-size: 15px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .stat-sub {
+    font-size: 11.5px;
+    color: var(--text-3);
+  }
+
+  .stat.right-align {
+    align-items: flex-end;
+  }
+
+  .stat.right-align .stat-label,
+  .stat.right-align .stat-sub {
+    text-align: right;
+  }
+
+  .stat.right-align .stat-value {
+    justify-content: flex-end;
+  }
+
+  /* ============================= tables ============================= */
+  .table-wrap {
+    overflow-x: auto;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+
+  th {
+    text-align: left;
+    font-size: 12px;
+    color: var(--text-3);
+    font-weight: 500;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+
+  td {
+    padding: 8px 10px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.07);
+    white-space: nowrap;
+    vertical-align: middle;
+  }
+
+  tbody tr:last-child td {
+    border-bottom: none;
+  }
+
+  tbody tr:hover {
+    background: rgba(124, 196, 255, 0.04);
+  }
+
+  tbody tr.empty-row:hover {
+    background: transparent;
+  }
+
+  .empty-row td {
+    text-align: center;
+    color: var(--text-3);
+    padding: 22px 10px;
+    font-size: 13px;
+  }
+
+  th.num,
+  td.num {
+    text-align: right;
+    font-family: var(--font-mono);
+  }
+
+  /* ============================= badges / dirs / bars ============================= */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.2px;
+    border: 1px solid transparent;
+    white-space: nowrap;
+  }
+
+  .badge-green {
+    color: var(--green);
+    background: var(--green-dim);
+    border-color: rgba(74, 222, 128, 0.25);
+  }
+
+  .badge-red {
+    color: var(--red);
+    background: var(--red-dim);
+    border-color: rgba(248, 113, 113, 0.25);
+  }
+
+  .badge-orange {
+    color: var(--orange);
+    background: var(--orange-dim);
+    border-color: rgba(251, 146, 60, 0.3);
+  }
+
+  .badge-gray {
+    color: var(--text-2);
+    background: var(--gray-dim);
+    border-color: var(--border);
+  }
+
+  .badge-blue {
+    color: var(--accent);
+    background: var(--accent-dim);
+    border-color: rgba(124, 196, 255, 0.25);
+  }
+
+  .dir {
+    font-weight: 600;
+  }
+
+  .dir.long {
+    color: var(--green);
+  }
+
+  .dir.short {
+    color: var(--red);
+  }
+
+  .dir.flat {
+    color: var(--text-2);
+  }
+
+  .weight-cell {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 170px;
+  }
+
+  .bar {
+    flex: 1;
+    height: 6px;
+    background: rgba(148, 163, 184, 0.12);
+    border-radius: 3px;
+    overflow: hidden;
+    min-width: 80px;
+  }
+
+  .bar-fill {
+    width: 100%;
+    height: 100%;
+    border-radius: 3px;
+    transform-origin: left center;
+    transition: transform 0.25s ease;
+  }
+
+  .bar-fill.long {
+    background: var(--green);
+  }
+
+  .bar-fill.short {
+    background: var(--red);
+  }
+
+  .wtxt {
+    font-size: 12px;
+    color: var(--text-2);
+    min-width: 54px;
+    text-align: right;
+    flex: none;
+  }
+
+  /* ============================= buttons ============================= */
+  .btn {
+    appearance: none;
+    border: 1px solid transparent;
+    border-radius: var(--r-md);
+    padding: 7px 16px;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    color: var(--text);
+    transition: filter var(--tr), color var(--tr), border-color var(--tr),
+      background var(--tr);
+  }
+
+  .btn:hover {
+    filter: brightness(1.12);
+  }
+
+  .btn:active {
+    filter: brightness(0.95);
+  }
+
+  .btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+    filter: none;
+  }
+
+  .btn-primary {
+    background: var(--accent);
+    color: #07243d;
+  }
+
+  .btn-success {
+    background: var(--green);
+    color: #03230f;
+  }
+
+  .btn-danger {
+    background: var(--red);
+    color: #330b0b;
+  }
+
+  .btn-ghost {
+    background: transparent;
+    border-color: var(--border-strong);
+    color: var(--text-2);
+  }
+
+  .btn-ghost:hover {
+    color: var(--text);
+    border-color: var(--accent);
+    filter: none;
+  }
+
+  .btn-sm {
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 500;
+  }
+
+  .controls {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .spacer {
+    flex: 1;
+  }
+
+  /* ============================= forms ============================= */
+  .form-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px 20px;
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .field.span-2 {
+    grid-column: 1 / -1;
+  }
+
+  .field label {
+    font-size: 12.5px;
+    color: var(--text-2);
+  }
+
+  input[type='text'],
+  input[type='password'],
+  input[type='number'],
+  select {
+    width: 100%;
+    background: var(--bg-inset);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-md);
+    color: var(--text);
+    padding: 8px 11px;
+    font: inherit;
+    font-size: 13.5px;
+    outline: none;
+    transition: border-color var(--tr), box-shadow var(--tr);
+  }
+
+  input:focus,
+  select:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(124, 196, 255, 0.15);
+  }
+
+  input::placeholder {
+    color: var(--text-3);
+  }
+
+  select {
+    cursor: pointer;
+  }
+
+  .checkbox-field {
+    justify-content: center;
+  }
+
+  .chk {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 13.5px;
+    color: var(--text);
+    cursor: pointer;
+    padding: 6px 0;
+  }
+
+  input[type='checkbox'] {
+    width: 16px;
+    height: 16px;
+    accent-color: var(--accent);
+    cursor: pointer;
+    flex: none;
+  }
+
+  .actions {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin: 4px 0 10px;
+  }
+
+  .hint {
+    font-size: 12px;
+    color: var(--text-3);
+    margin: 0 0 12px;
+    line-height: 1.7;
+  }
+
+  /* ============================= verify result ============================= */
+  .verify-summary {
+    font-size: 13px;
+    font-weight: 600;
+    margin: 0 0 10px;
+  }
+
+  .verify-summary.ok {
+    color: var(--green);
+  }
+
+  .verify-summary.bad {
+    color: var(--red);
+  }
+
+  .verify-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .verify-item {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    padding: 9px 12px;
+    border-radius: var(--r-md);
+    margin-bottom: 6px;
+    font-size: 13px;
+    border: 1px solid;
+  }
+
+  .verify-item.v-ok {
+    border-color: rgba(74, 222, 128, 0.2);
+    background: var(--green-dim);
+  }
+
+  .verify-item.v-bad {
+    border-color: rgba(248, 113, 113, 0.25);
+    background: var(--red-dim);
+  }
+
+  .v-icon {
+    font-weight: 700;
+    width: 14px;
+    flex: none;
+    text-align: center;
+  }
+
+  .v-ok .v-icon {
+    color: var(--green);
+  }
+
+  .v-bad .v-icon {
+    color: var(--red);
+  }
+
+  .v-name {
+    font-weight: 600;
+    flex: none;
+  }
+
+  .v-detail {
+    color: var(--text-2);
+    font-size: 12.5px;
+    word-break: break-all;
+    white-space: normal;
+    min-width: 0;
+  }
+
+  /* ============================= logs ============================= */
+  .logs {
+    height: 260px;
+    overflow-y: auto;
+    background: var(--bg-deep);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    padding: 10px 12px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.6;
+  }
+
+  .log-line {
+    white-space: pre-wrap;
+    word-break: break-word;
+    color: #9fb0c3;
+  }
+
+  .log-err {
+    color: var(--red);
+  }
+
+  .log-warn {
+    color: var(--orange);
+  }
+
+  /* ============================= help ============================= */
+  ul.help-list {
+    margin: 0;
+    padding-left: 18px;
+    color: var(--text-2);
+    font-size: 13px;
+    line-height: 1.9;
+  }
+
+  .help-item {
+    margin-bottom: 14px;
+  }
+
+  .help-item:last-child {
+    margin-bottom: 0;
+  }
+
+  .help-item .q {
+    font-weight: 600;
+    font-size: 13.5px;
+    margin-bottom: 4px;
+  }
+
+  .help-item .a,
+  .help-p {
+    color: var(--text-2);
+    font-size: 13px;
+    line-height: 1.8;
+  }
+
+  .help-p {
+    margin: 0;
+  }
+
+  /* ============================= toast ============================= */
+  #toastWrap {
+    position: fixed;
+    top: 62px;
+    right: 18px;
+    z-index: 180;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-width: 380px;
+  }
+
+  .toast {
+    background: #141c2b;
+    border: 1px solid var(--border-strong);
+    border-left: 3px solid var(--accent);
+    border-radius: var(--r-md);
+    padding: 10px 14px;
+    font-size: 13px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    animation: toast-in 0.18s ease;
+    word-break: break-word;
+  }
+
+  .toast-error {
+    border-left-color: var(--red);
+  }
+
+  .toast-success {
+    border-left-color: var(--green);
+  }
+
+  .toast.out {
+    opacity: 0;
+    transform: translateX(8px);
+    transition: opacity 0.3s ease, transform 0.3s ease;
+  }
+
+  @keyframes toast-in {
+    from {
+      opacity: 0;
+      transform: translateY(-6px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  /* ============================= modal ============================= */
+  .modal {
+    position: fixed;
+    inset: 0;
+    z-index: 150;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+
+  .modal-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(2, 6, 12, 0.65);
+  }
+
+  .modal-box {
+    position: relative;
+    background: var(--bg-raise);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-lg);
+    padding: 20px;
+    width: min(420px, 100%);
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+  }
+
+  .modal-msg {
+    font-size: 13.5px;
+    line-height: 1.7;
+    margin-bottom: 18px;
+  }
+
+  .modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+  }
+
+  /* ============================= overlays ============================= */
+  .overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 200;
+    background: var(--bg);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+
+  .overlay-box {
+    max-width: 430px;
+    text-align: center;
+  }
+
+  .overlay-box h2 {
+    font-size: 18px;
+    margin: 0 0 10px;
+  }
+
+  .overlay-box p {
+    color: var(--text-2);
+    font-size: 13.5px;
+    margin: 0 0 20px;
+    line-height: 1.8;
+  }
+
+  /* ============================= responsive ============================= */
+  @media (max-width: 760px) {
+    .form-grid {
+      grid-template-columns: 1fr;
+    }
+
+    main {
+      padding: 14px 12px 36px;
+    }
+
+    header {
+      padding: 0 12px;
+      gap: 10px;
+    }
+
+    .brand-text {
+      display: none;
+    }
+
+    .run-indicator {
+      display: none;
+    }
+
+    .stat-value {
+      font-size: 14px;
+    }
+
+    .cards {
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    * {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+</style>
+</head>
+<body>
+
+  <!-- ============================= overlays ============================= -->
+  <div id="overlayToken" class="overlay hidden">
+    <div class="overlay-box">
+      <h2 data-i18n="overlay.token_title">无法获取访问令牌</h2>
+      <p data-i18n="overlay.token_body">未在页面地址中找到本地访问令牌。请通过应用程序打开本页面，不要手动修改地址。</p>
+    </div>
+  </div>
+
+  <div id="overlayQuit" class="overlay hidden">
+    <div class="overlay-box">
+      <h2 data-i18n="overlay.quit_title">程序已退出</h2>
+      <p data-i18n="overlay.quit_body">本地服务已停止，你可以安全地关闭此窗口。</p>
+      <button id="retryBtn" class="btn btn-ghost" type="button" data-i18n="overlay.retry">重试</button>
+    </div>
+  </div>
+
+  <!-- ============================= header ============================= -->
+  <header>
+    <div class="brand">
+      <span class="brand-mark"></span>
+      <span class="brand-text" data-i18n="app.title">策略交易客户端</span>
+    </div>
+    <nav>
+      <button class="tab" data-view="run" type="button" data-i18n="nav.run">运行</button>
+      <button class="tab" data-view="setup" type="button" data-i18n="nav.setup">设置</button>
+      <button class="tab" data-view="help" type="button" data-i18n="nav.help">帮助</button>
+    </nav>
+    <div class="header-right">
+      <div class="run-indicator">
+        <span id="navDot" class="dot gray"></span>
+        <span id="navDotText" data-i18n="ind.stopped">未运行</span>
+      </div>
+      <button id="langBtn" class="btn btn-ghost btn-sm" type="button">EN</button>
+      <button id="quitBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="btn.quit">退出</button>
+    </div>
+  </header>
+
+  <main>
+    <div id="setupBanner" class="banner banner-warn hidden" data-i18n="run.need_setup">请先完成设置</div>
+
+    <!-- ============================= run view ============================= -->
+    <section id="view-run" class="view">
+      <div id="lastErrorBanner" class="banner banner-err hidden"></div>
+
+      <div class="cards">
+        <div class="card stat">
+          <div class="stat-label" data-i18n="c.status">运行状态</div>
+          <div class="stat-value">
+            <span id="statusDot" class="dot gray"></span>
+            <span id="statusText">—</span>
+          </div>
+          <div id="statusRaw" class="stat-sub mono"></div>
+        </div>
+        <div class="card stat">
+          <div class="stat-label" data-i18n="c.seq">序号</div>
+          <div class="stat-value mono" id="seqVal">—</div>
+        </div>
+        <div class="card stat">
+          <div class="stat-label" data-i18n="c.bar">Bar 时间</div>
+          <div class="stat-value mono" id="barVal">—</div>
+        </div>
+        <div class="card stat">
+          <div class="stat-label" data-i18n="c.expires">到期时间</div>
+          <div class="stat-value mono" id="expVal">—</div>
+        </div>
+        <div class="card stat right-align">
+          <div class="stat-label" data-i18n="c.equity">账户权益</div>
+          <div class="stat-value mono" id="eqVal">—</div>
+          <div class="stat-sub">USDT</div>
+        </div>
+        <div class="card stat">
+          <div class="stat-label" data-i18n="c.mode">模式</div>
+          <div class="stat-value" id="modeBadges"></div>
+        </div>
+      </div>
+
+      <div class="card controls">
+        <button id="startBtn" class="btn btn-success" type="button" data-i18n="btn.start">开始</button>
+        <button id="stopBtn" class="btn btn-ghost" type="button" data-i18n="btn.stop">停止</button>
+        <button id="onceBtn" class="btn btn-primary" type="button" data-i18n="btn.once">单步执行</button>
+        <span class="spacer"></span>
+        <button id="flattenBtn" class="btn btn-danger" type="button" data-i18n="btn.flatten">紧急全平</button>
+      </div>
+
+      <div class="card">
+        <h3 data-i18n="t.targets">策略信号</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th data-i18n="th.symbol">币种</th>
+                <th data-i18n="th.target">目标方向</th>
+                <th data-i18n="th.weight">权重</th>
+              </tr>
+            </thead>
+            <tbody id="targetsBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 data-i18n="t.positions">当前持仓</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th data-i18n="th.symbol">币种</th>
+                <th data-i18n="th.side">方向</th>
+                <th class="num" data-i18n="th.qty">数量</th>
+                <th class="num" data-i18n="th.entry">开仓均价</th>
+              </tr>
+            </thead>
+            <tbody id="posBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 data-i18n="t.orders">最近下单</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th data-i18n="th.time">时间</th>
+                <th data-i18n="th.symbol">币种</th>
+                <th data-i18n="th.side">方向</th>
+                <th class="num" data-i18n="th.qty">数量</th>
+                <th data-i18n="th.reduce">只减仓</th>
+                <th data-i18n="th.status">状态</th>
+                <th class="num" data-i18n="th.avg">均价</th>
+              </tr>
+            </thead>
+            <tbody id="ordersBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 data-i18n="t.logs">运行日志</h3>
+        <div id="logsBox" class="logs"></div>
+      </div>
+    </section>
+
+    <!-- ============================= setup view ============================= -->
+    <section id="view-setup" class="view">
+      <div class="card">
+        <h3 data-i18n="setup.server">服务设置</h3>
+        <div class="form-grid">
+          <div class="field span-2">
+            <label for="f_base_url" data-i18n="f.base_url">服务地址</label>
+            <input id="f_base_url" type="text" autocomplete="off" spellcheck="false"
+              placeholder="https://strategy-api.example.com" data-i18n-ph="ph.base_url">
+          </div>
+          <div class="field">
+            <label for="f_token" data-i18n="f.token">访问令牌</label>
+            <input id="f_token" type="password" autocomplete="off" spellcheck="false"
+              placeholder="axp_..." data-i18n-ph="ph.token">
+          </div>
+          <div class="field">
+            <label for="f_strategy" data-i18n="f.strategy">策略</label>
+            <input id="f_strategy" type="text" autocomplete="off" spellcheck="false"
+              placeholder="axiom_btc" data-i18n-ph="ph.strategy">
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 data-i18n="setup.exchange">交易所</h3>
+        <div class="form-grid">
+          <div class="field">
+            <label for="f_exchange" data-i18n="f.exchange">交易所</label>
+            <select id="f_exchange">
+              <option value="binance">binance</option>
+              <option value="okx">okx</option>
+              <option value="gate">gate</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="f_api_key" data-i18n="f.api_key">API Key</label>
+            <input id="f_api_key" type="text" autocomplete="off" spellcheck="false"
+              placeholder="未设置" data-i18n-ph="ph.secret_unset">
+          </div>
+          <div class="field">
+            <label for="f_api_secret" data-i18n="f.api_secret">API Secret</label>
+            <input id="f_api_secret" type="password" autocomplete="off" spellcheck="false"
+              placeholder="未设置" data-i18n-ph="ph.secret_unset">
+          </div>
+          <div class="field" id="passphraseField">
+            <label for="f_passphrase" data-i18n="f.passphrase">口令（Passphrase）</label>
+            <input id="f_passphrase" type="password" autocomplete="off" spellcheck="false"
+              placeholder="未设置" data-i18n-ph="ph.secret_unset">
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 data-i18n="setup.trading">交易设置</h3>
+        <div class="form-grid">
+          <div class="field">
+            <label for="f_mode" data-i18n="f.mode">交易模式</label>
+            <select id="f_mode">
+              <option value="equity_weight" data-i18n="mode.equity_weight">权益×权重（推荐）</option>
+              <option value="fixed_notional" data-i18n="mode.fixed_notional">固定名义</option>
+            </select>
+          </div>
+          <div class="field" id="fixedNotionalField">
+            <label for="f_fixed_notional" data-i18n="f.fixed_notional">固定名义（USDT）</label>
+            <input id="f_fixed_notional" type="number" min="0" step="any" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="f_poll" data-i18n="f.poll_interval">轮询间隔（秒）</label>
+            <input id="f_poll" type="number" min="1" step="1" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="f_on_expire" data-i18n="f.on_expire">到期处理</label>
+            <select id="f_on_expire">
+              <option value="flatten" data-i18n="expire.flatten">到期后自动全平</option>
+              <option value="hold" data-i18n="expire.hold">到期后保留仓位</option>
+            </select>
+          </div>
+          <div class="field span-2 checkbox-field">
+            <label class="chk">
+              <input id="f_dry_run" type="checkbox" checked>
+              <span data-i18n="f.dry_run">试运行模式（只记录不下单）</span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button id="saveBtn" class="btn btn-primary" type="button" data-i18n="btn.save">保存配置</button>
+        <button id="verifyBtn" class="btn btn-ghost" type="button" data-i18n="btn.verify">验证连接</button>
+        <button id="goRunBtn" class="btn btn-success" type="button" data-i18n="btn.gorun">前往运行 →</button>
+      </div>
+
+      <p class="hint" data-i18n="hint.mask">提示：密钥类字段显示为 ******** 表示已保存。提交时保持不变即沿用已存值；清空该字段则删除已存值。</p>
+      <div id="cfgError" class="banner banner-err hidden"></div>
+
+      <div id="verifyBox" class="card hidden">
+        <h3 data-i18n="verify.result">验证结果</h3>
+        <div id="verifySummary" class="verify-summary"></div>
+        <ul id="verifyList" class="verify-list"></ul>
+      </div>
+    </section>
+
+    <!-- ============================= help view ============================= -->
+    <section id="view-help" class="view">
+      <div class="card">
+        <h3 data-i18n="help.security">安全说明</h3>
+        <ul class="help-list">
+          <li data-i18n="help.s1">API 密钥只保存在本机，只发往你配置的交易所。</li>
+          <li data-i18n="help.s2">本程序除策略服务与你配置的交易所外，不连接任何服务器。</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h3 data-i18n="help.faq">常见问题</h3>
+        <div class="help-item">
+          <div class="q" data-i18n="faq.q1">访问令牌（token）从哪里来？</div>
+          <div class="a" data-i18n="faq.a1">订阅策略服务后，登录策略服务官网，在账号页面生成并复制。</div>
+        </div>
+        <div class="help-item">
+          <div class="q" data-i18n="faq.q2">交易所 API 密钥需要什么权限？</div>
+          <div class="a" data-i18n="faq.a2">建议只开启交易权限，禁用提现权限；建议使用专用子账户隔离风险。</div>
+        </div>
+        <div class="help-item">
+          <div class="q" data-i18n="faq.q3">断网或程序重启后怎么办？</div>
+          <div class="a" data-i18n="faq.a3">程序采用幂等下单与持仓对账，重启后会自动恢复运行状态，无需人工干预。</div>
+        </div>
+        <div class="help-item">
+          <div class="q" data-i18n="faq.q4">订阅到期后会怎样？</div>
+          <div class="a" data-i18n="faq.a4">到期后立即停止开新仓；24 小时宽限期结束后，默认对所有持仓发送 reduceOnly 平仓单。</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 data-i18n="help.disclaimer">免责声明</h3>
+        <p class="help-p" data-i18n="help.d1">回测表现不代表未来收益。加密货币交易波动剧烈、风险极高，请自行评估风险承受能力。本程序不构成任何投资建议。</p>
+      </div>
+    </section>
+  </main>
+
+  <!-- ============================= toast + modal ============================= -->
+  <div id="toastWrap"></div>
+
+  <div id="modal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-box">
+      <div id="modalMsg" class="modal-msg"></div>
+      <div class="modal-actions">
+        <button id="modalCancel" class="btn btn-ghost" type="button" data-i18n="modal.cancel">取消</button>
+        <button id="modalOk" class="btn btn-danger" type="button" data-i18n="modal.confirm">确认</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ============================== i18n ============================== */
+  const I18N = {
+    zh: {
+      'app.title': '策略交易客户端',
+      'nav.run': '运行',
+      'nav.setup': '设置',
+      'nav.help': '帮助',
+      'ind.running': '运行中',
+      'ind.stopped': '未运行',
+      'btn.quit': '退出',
+      'run.need_setup': '请先完成设置',
+      'run.last_error': '最后错误',
+      'c.status': '运行状态',
+      'c.seq': '序号',
+      'c.bar': 'Bar 时间',
+      'c.expires': '到期时间',
+      'c.equity': '账户权益',
+      'c.mode': '模式',
+      'badge.dry': '试运行',
+      'badge.live': '实盘',
+      'st.ACTIVE': '运行中',
+      'st.EXPIRED_GRACE': '到期宽限',
+      'st.STALE': '数据滞后',
+      'st.HALTED': '已暂停',
+      'st.FLATTENED': '已全平',
+      'st.idle': '待机',
+      't.targets': '策略信号',
+      't.positions': '当前持仓',
+      't.orders': '最近下单',
+      't.logs': '运行日志',
+      'th.symbol': '币种',
+      'th.target': '目标方向',
+      'th.weight': '权重',
+      'th.side': '方向',
+      'th.qty': '数量',
+      'th.entry': '开仓均价',
+      'th.time': '时间',
+      'th.reduce': '只减仓',
+      'th.status': '状态',
+      'th.avg': '均价',
+      'dir.long': '多',
+      'dir.short': '空',
+      'dir.flat': '平',
+      'empty.targets': '暂无信号',
+      'empty.positions': '暂无持仓',
+      'empty.orders': '暂无下单',
+      'btn.start': '开始',
+      'btn.stop': '停止',
+      'btn.once': '单步执行',
+      'btn.flatten': '紧急全平',
+      'confirm.flatten': '确认对所有持仓下 reduceOnly 平仓单？',
+      'confirm.quit': '确认退出程序？本地服务将停止运行。',
+      'setup.server': '服务设置',
+      'setup.exchange': '交易所',
+      'setup.trading': '交易设置',
+      'f.base_url': '服务地址',
+      'f.token': '访问令牌',
+      'f.strategy': '策略',
+      'f.exchange': '交易所',
+      'f.api_key': 'API Key',
+      'f.api_secret': 'API Secret',
+      'f.passphrase': '口令（Passphrase）',
+      'f.mode': '交易模式',
+      'mode.equity_weight': '权益×权重（推荐）',
+      'mode.fixed_notional': '固定名义',
+      'f.fixed_notional': '固定名义（USDT）',
+      'f.dry_run': '试运行模式（只记录不下单）',
+      'f.poll_interval': '轮询间隔（秒）',
+      'f.on_expire': '到期处理',
+      'expire.flatten': '到期后自动全平',
+      'expire.hold': '到期后保留仓位',
+      'btn.save': '保存配置',
+      'btn.verify': '验证连接',
+      'btn.gorun': '前往运行 →',
+      'verify.result': '验证结果',
+      'verify.ok': '验证通过，连接正常',
+      'verify.fail': '验证未通过，请检查上方失败项',
+      'toast.saved': '配置已保存',
+      'toast.started': '已开始运行',
+      'toast.stopped': '已停止运行',
+      'toast.once_ok': '单步执行完成',
+      'toast.flatten_ok': '全平指令已发送',
+      'hint.mask': '提示：密钥类字段显示为 ******** 表示已保存。提交时保持不变即沿用已存值；清空该字段则删除已存值。',
+      'ph.base_url': 'https://strategy-api.example.com',
+      'ph.token': 'axp_...',
+      'ph.strategy': 'axiom_btc',
+      'ph.secret_unset': '未设置',
+      'help.security': '安全说明',
+      'help.faq': '常见问题',
+      'help.disclaimer': '免责声明',
+      'help.s1': 'API 密钥只保存在本机，只发往你配置的交易所。',
+      'help.s2': '本程序除策略服务与你配置的交易所外，不连接任何服务器。',
+      'faq.q1': '访问令牌（token）从哪里来？',
+      'faq.a1': '订阅策略服务后，登录策略服务官网，在账号页面生成并复制。',
+      'faq.q2': '交易所 API 密钥需要什么权限？',
+      'faq.a2': '建议只开启交易权限，禁用提现权限；建议使用专用子账户隔离风险。',
+      'faq.q3': '断网或程序重启后怎么办？',
+      'faq.a3': '程序采用幂等下单与持仓对账，重启后会自动恢复运行状态，无需人工干预。',
+      'faq.q4': '订阅到期后会怎样？',
+      'faq.a4': '到期后立即停止开新仓；24 小时宽限期结束后，默认对所有持仓发送 reduceOnly 平仓单。',
+      'help.d1': '回测表现不代表未来收益。加密货币交易波动剧烈、风险极高，请自行评估风险承受能力。本程序不构成任何投资建议。',
+      'overlay.token_title': '无法获取访问令牌',
+      'overlay.token_body': '未在页面地址中找到本地访问令牌。请通过应用程序打开本页面，不要手动修改地址。',
+      'overlay.quit_title': '程序已退出',
+      'overlay.quit_body': '本地服务已停止，你可以安全地关闭此窗口。',
+      'overlay.retry': '重试',
+      'modal.cancel': '取消',
+      'modal.confirm': '确认'
+    },
+    en: {
+      'app.title': 'Strategy Trader',
+      'nav.run': 'Run',
+      'nav.setup': 'Setup',
+      'nav.help': 'Help',
+      'ind.running': 'Running',
+      'ind.stopped': 'Stopped',
+      'btn.quit': 'Quit',
+      'run.need_setup': 'Please complete setup first',
+      'run.last_error': 'Last error',
+      'c.status': 'Status',
+      'c.seq': 'Seq',
+      'c.bar': 'Bar time',
+      'c.expires': 'Expires at',
+      'c.equity': 'Equity',
+      'c.mode': 'Mode',
+      'badge.dry': 'DRY RUN',
+      'badge.live': 'LIVE',
+      'st.ACTIVE': 'Active',
+      'st.EXPIRED_GRACE': 'Expired (grace)',
+      'st.STALE': 'Stale',
+      'st.HALTED': 'Halted',
+      'st.FLATTENED': 'Flattened',
+      'st.idle': 'Idle',
+      't.targets': 'Signals',
+      't.positions': 'Positions',
+      't.orders': 'Recent orders',
+      't.logs': 'Logs',
+      'th.symbol': 'Symbol',
+      'th.target': 'Target',
+      'th.weight': 'Weight',
+      'th.side': 'Side',
+      'th.qty': 'Qty',
+      'th.entry': 'Entry price',
+      'th.time': 'Time',
+      'th.reduce': 'Reduce-only',
+      'th.status': 'Status',
+      'th.avg': 'Avg price',
+      'dir.long': 'LONG',
+      'dir.short': 'SHORT',
+      'dir.flat': 'FLAT',
+      'empty.targets': 'No signals',
+      'empty.positions': 'No positions',
+      'empty.orders': 'No orders',
+      'btn.start': 'Start',
+      'btn.stop': 'Stop',
+      'btn.once': 'Run once',
+      'btn.flatten': 'Emergency flatten',
+      'confirm.flatten': 'Place reduceOnly close orders for ALL positions?',
+      'confirm.quit': 'Quit the app? The local service will stop.',
+      'setup.server': 'Service',
+      'setup.exchange': 'Exchange',
+      'setup.trading': 'Trading',
+      'f.base_url': 'Server URL',
+      'f.token': 'Access token',
+      'f.strategy': 'Strategy',
+      'f.exchange': 'Exchange',
+      'f.api_key': 'API Key',
+      'f.api_secret': 'API Secret',
+      'f.passphrase': 'Passphrase',
+      'f.mode': 'Trading mode',
+      'mode.equity_weight': 'Equity × Weight (recommended)',
+      'mode.fixed_notional': 'Fixed notional',
+      'f.fixed_notional': 'Fixed notional (USDT)',
+      'f.dry_run': 'Dry-run mode (log only, no real orders)',
+      'f.poll_interval': 'Poll interval (sec)',
+      'f.on_expire': 'On expiry',
+      'expire.flatten': 'Auto-flatten after expiry',
+      'expire.hold': 'Keep positions after expiry',
+      'btn.save': 'Save config',
+      'btn.verify': 'Verify connection',
+      'btn.gorun': 'Go to Run →',
+      'verify.result': 'Verification result',
+      'verify.ok': 'Verification passed',
+      'verify.fail': 'Verification failed — check the failed items above',
+      'toast.saved': 'Configuration saved',
+      'toast.started': 'Started',
+      'toast.stopped': 'Stopped',
+      'toast.once_ok': 'Single step finished',
+      'toast.flatten_ok': 'Flatten request sent',
+      'hint.mask': 'Hint: a ******** value means the secret is saved. Submit it unchanged to keep the stored value; clear the field to delete it.',
+      'ph.base_url': 'https://strategy-api.example.com',
+      'ph.token': 'axp_...',
+      'ph.strategy': 'axiom_btc',
+      'ph.secret_unset': 'Not set',
+      'help.security': 'Security notes',
+      'help.faq': 'FAQ',
+      'help.disclaimer': 'Disclaimer',
+      'help.s1': 'API keys are stored only on this machine and are sent only to the exchange you configured.',
+      'help.s2': 'Apart from the strategy service and your configured exchange, this program connects to no other servers.',
+      'faq.q1': 'Where does the access token come from?',
+      'faq.a1': 'Subscribe to the strategy service, then generate and copy it from the account page on the strategy service website.',
+      'faq.q2': 'What permissions should exchange API keys have?',
+      'faq.a2': 'Enable trading permission only and disable withdrawals; a dedicated sub-account is recommended to isolate risk.',
+      'faq.q3': 'What happens after a network outage or restart?',
+      'faq.a3': 'Orders are idempotent and positions are reconciled, so the program recovers automatically after a restart. No manual action is required.',
+      'faq.q4': 'What happens when the subscription expires?',
+      'faq.a4': 'New entries stop immediately; after a 24-hour grace period, reduceOnly close orders are placed for all positions by default.',
+      'help.d1': 'Backtested performance does not represent future returns. Crypto trading is highly volatile and risky — evaluate your own risk tolerance. This program does not constitute investment advice.',
+      'overlay.token_title': 'Access token missing',
+      'overlay.token_body': 'No local access token was found in the page URL. Please open this page from the application; do not edit the URL manually.',
+      'overlay.quit_title': 'App has exited',
+      'overlay.quit_body': 'The local service has stopped. You can safely close this window.',
+      'overlay.retry': 'Retry',
+      'modal.cancel': 'Cancel',
+      'modal.confirm': 'Confirm'
+    }
+  };
+
+  let lang = 'zh';
+  try {
+    if (localStorage.getItem('stg_lang') === 'en') lang = 'en';
+  } catch (e) { /* localStorage unavailable */ }
+
+  function t(key) {
+    const d = I18N[lang] || I18N.zh;
+    if (d[key] !== undefined) return d[key];
+    if (I18N.zh[key] !== undefined) return I18N.zh[key];
+    return key;
+  }
+
+  /* ============================== state ============================== */
+  const $ = (id) => document.getElementById(id);
+
+  const MASK = '********';
+  const EXCHANGES = ['binance', 'okx', 'gate'];
+  const MODES = ['equity_weight', 'fixed_notional'];
+  const ON_EXPIRE = ['flatten', 'hold'];
+  const STATUS_DOT = {
+    ACTIVE: 'ok',
+    EXPIRED_GRACE: 'warn',
+    STALE: 'yellow',
+    HALTED: 'err',
+    FLATTENED: 'gray'
+  };
+
+  const tokenMatch = location.hash.match(/token=([a-f0-9]+)/);
+  const TOKEN = tokenMatch ? tokenMatch[1] : null;
+
+  let currentView = 'run';
+  let configOk = false;
+  let lastStatus = null;
+  let lastVerify = null;
+  let logNext = 0;
+  let dead = false;
+  let statusTimer = null;
+  let logTimer = null;
+  let statusInflight = false;
+  let logsInflight = false;
+  let modalResolve = null;
+  const lastToastBySrc = {};
+
+  /* ============================== helpers ============================== */
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;'
+    }[c]));
+  }
+
+  function trimNum(n) {
+    let s = Math.abs(n) >= 1 ? n.toFixed(6) : n.toPrecision(6);
+    if (s.indexOf('.') >= 0) s = s.replace(/0+$/, '').replace(/\.$/, '');
+    return s;
+  }
+
+  function fmtNum(v) {
+    if (v === null || v === undefined || v === '') return '—';
+    const n = Number(v);
+    if (!isFinite(n)) return String(v);
+    return trimNum(n);
+  }
+
+  function fmtWeight(v) {
+    if (v === null || v === undefined || v === '') return '—';
+    const n = Number(v);
+    if (!isFinite(n)) return String(v);
+    if (Math.abs(n) <= 1) return trimNum(Math.round(n * 10000) / 100) + '%';
+    return trimNum(n);
+  }
+
+  function fmtTime(v) {
+    if (v === null || v === undefined || v === '') return '—';
+    let ms;
+    if (typeof v === 'number') {
+      ms = v > 1e12 ? v : v * 1000;
+    } else if (/^\d+$/.test(String(v))) {
+      const n = Number(v);
+      ms = n > 1e12 ? n : n * 1000;
+    } else {
+      const p = Date.parse(String(v));
+      if (!isFinite(p)) return String(v);
+      ms = p;
+    }
+    const d = new Date(ms);
+    const p2 = (x) => String(x).padStart(2, '0');
+    return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) +
+      ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds());
+  }
+
+  function dirInfo(v) {
+    const s = String(v === null || v === undefined ? '' : v).toLowerCase();
+    if (v === 1 || s === '1' || s === 'long' || s === 'buy') {
+      return { label: t('dir.long'), cls: 'long' };
+    }
+    if (v === -1 || s === '-1' || s === 'short' || s === 'sell') {
+      return { label: t('dir.short'), cls: 'short' };
+    }
+    if (v === 0 || s === '0' || s === 'flat' || s === 'close' || s === '') {
+      return { label: t('dir.flat'), cls: 'flat' };
+    }
+    return { label: String(v), cls: 'flat' };
+  }
+
+  function setDot(el, cls, pulse) {
+    el.className = 'dot ' + cls + (pulse ? ' pulse' : '');
+  }
+
+  function emptyRow(cols, msg) {
+    return '<tr class="empty-row"><td colspan="' + cols + '">' + esc(msg) + '</td></tr>';
+  }
+
+  /* ============================== api ============================== */
+  function onServerGone() {
+    if (dead) return;
+    dead = true;
+    if (statusTimer) clearInterval(statusTimer);
+    if (logTimer) clearInterval(logTimer);
+    $('overlayQuit').classList.remove('hidden');
+  }
+
+  async function fetchJSON(path, opts) {
+    opts = opts || {};
+    const headers = Object.assign(
+      { 'X-Local-Token': TOKEN },
+      opts.body ? { 'Content-Type': 'application/json' } : {},
+      opts.headers || {}
+    );
+    let resp;
+    try {
+      resp = await fetch(path, Object.assign({}, opts, { headers: headers }));
+    } catch (e) {
+      onServerGone();
+      const err = new Error('network unreachable');
+      err.network = true;
+      throw err;
+    }
+    let data = null;
+    try {
+      data = await resp.json();
+    } catch (e) {
+      data = null;
+    }
+    if (!resp.ok) {
+      const err = new Error(data && data.error ? data.error : 'HTTP ' + resp.status);
+      err.status = resp.status;
+      throw err;
+    }
+    return data;
+  }
+
+  /* ============================== toast / modal ============================== */
+  function toast(msg, type) {
+    const wrap = $('toastWrap');
+    const el = document.createElement('div');
+    el.className = 'toast' + (type ? ' toast-' + type : '');
+    el.textContent = msg;
+    wrap.appendChild(el);
+    while (wrap.children.length > 5) wrap.removeChild(wrap.firstChild);
+    setTimeout(() => {
+      el.classList.add('out');
+      setTimeout(() => {
+        if (el.parentNode) el.parentNode.removeChild(el);
+      }, 350);
+    }, 3600);
+  }
+
+  function toastOnce(src, msg, type) {
+    if (lastToastBySrc[src] === msg) return;
+    lastToastBySrc[src] = msg;
+    toast(msg, type);
+  }
+
+  function confirmDialog(msg) {
+    return new Promise((resolve) => {
+      modalResolve = resolve;
+      $('modalMsg').textContent = msg;
+      $('modal').classList.remove('hidden');
+    });
+  }
+
+  function closeModal(val) {
+    $('modal').classList.add('hidden');
+    if (modalResolve) {
+      modalResolve(val);
+      modalResolve = null;
+    }
+  }
+
+  /* ============================== i18n apply ============================== */
+  function renderAll() {
+    renderStatus(lastStatus);
+    renderTables(lastStatus);
+    renderVerify(lastVerify);
+  }
+
+  function applyLang() {
+    document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+    document.title = t('app.title');
+    document.querySelectorAll('[data-i18n]').forEach((el) => {
+      el.textContent = t(el.getAttribute('data-i18n'));
+    });
+    document.querySelectorAll('[data-i18n-ph]').forEach((el) => {
+      el.setAttribute('placeholder', t(el.getAttribute('data-i18n-ph')));
+    });
+    $('langBtn').textContent = lang === 'zh' ? 'EN' : '中文';
+    renderAll();
+  }
+
+  /* ============================== view switching ============================== */
+  function switchView(name) {
+    currentView = name;
+    document.querySelectorAll('.tab').forEach((b) => {
+      b.classList.toggle('active', b.getAttribute('data-view') === name);
+    });
+    document.querySelectorAll('.view').forEach((v) => {
+      v.classList.toggle('active', v.id === 'view-' + name);
+    });
+    if (name === 'run') {
+      pollStatus();
+      pollLogs();
+    }
+  }
+
+  function setSetupNeeded(need) {
+    $('setupBanner').classList.toggle('hidden', !need);
+  }
+
+  /* ============================== run view render ============================== */
+  function renderStatus(s) {
+    if (!s) {
+      setDot($('navDot'), 'gray', false);
+      $('navDotText').textContent = t('ind.stopped');
+      setDot($('statusDot'), 'gray', false);
+      $('statusText').textContent = t('st.idle');
+      $('statusRaw').textContent = '';
+      $('seqVal').textContent = '—';
+      $('barVal').textContent = '—';
+      $('expVal').textContent = '—';
+      $('eqVal').textContent = '—';
+      $('modeBadges').textContent = '';
+      $('lastErrorBanner').classList.add('hidden');
+      $('startBtn').disabled = false;
+      return;
+    }
+
+    setDot($('navDot'), s.running ? 'ok' : 'gray', !!s.running);
+    $('navDotText').textContent = s.running ? t('ind.running') : t('ind.stopped');
+
+    const stU = String(s.status || '').toUpperCase();
+    setDot($('statusDot'), STATUS_DOT[stU] || (s.running ? 'ok' : 'gray'), !!s.running);
+    let label;
+    if (!stU) {
+      label = s.running ? t('st.ACTIVE') : t('st.idle');
+    } else {
+      const k = t('st.' + stU);
+      label = k === 'st.' + stU ? stU : k;
+    }
+    $('statusText').textContent = label;
+    $('statusRaw').textContent = stU;
+
+    $('seqVal').textContent =
+      s.applied_seq === null || s.applied_seq === undefined ? '—' : String(s.applied_seq);
+    $('barVal').textContent = fmtTime(s.bar_close_time);
+    $('expVal').textContent = fmtTime(s.expires_at);
+    $('eqVal').textContent = fmtNum(s.equity);
+
+    let html = '<span class="badge ' + (s.dry_run ? 'badge-orange' : 'badge-red') + '">' +
+      esc(s.dry_run ? t('badge.dry') : t('badge.live')) + '</span>';
+    if (s.exchange) {
+      html += '<span class="badge badge-blue">' + esc(s.exchange) + '</span>';
+    }
+    if (s.strategy) {
+      html += '<span class="badge badge-gray">' + esc(s.strategy) + '</span>';
+    }
+    $('modeBadges').innerHTML = html;
+
+    const errBanner = $('lastErrorBanner');
+    if (s.last_error) {
+      errBanner.textContent = t('run.last_error') + '：' + s.last_error;
+      errBanner.classList.remove('hidden');
+    } else {
+      errBanner.classList.add('hidden');
+    }
+
+    $('startBtn').disabled = !!s.running;
+  }
+
+  function renderTargets(targets) {
+    const tb = $('targetsBody');
+    const list = Array.isArray(targets) ? targets : [];
+    if (!list.length) {
+      tb.innerHTML = emptyRow(3, t('empty.targets'));
+      return;
+    }
+    const maxW = list.reduce((mx, x) => Math.max(mx, Math.abs(Number(x && x.weight)) || 0), 0);
+    tb.innerHTML = list.map((x) => {
+      x = x || {};
+      const d = dirInfo(x.target_pos);
+      const w = Number(x.weight);
+      const frac = isFinite(w) && maxW > 0 ? Math.max(0, Math.min(1, Math.abs(w) / maxW)) : 0;
+      const fillCls = 'bar-fill ' + (w < 0 ? 'short' : 'long');
+      return '<tr>' +
+        '<td class="mono">' + esc(x.symbol) + '</td>' +
+        '<td><span class="dir ' + d.cls + '">' + esc(d.label) + '</span></td>' +
+        '<td><div class="weight-cell">' +
+        '<div class="bar"><div class="' + fillCls + '" style="transform:scaleX(' + frac.toFixed(4) + ')"></div></div>' +
+        '<span class="wtxt mono">' + esc(fmtWeight(x.weight)) + '</span>' +
+        '</div></td>' +
+        '</tr>';
+    }).join('');
+  }
+
+  function renderPositions(positions) {
+    const tb = $('posBody');
+    let list = [];
+    if (positions && typeof positions === 'object') {
+      list = Object.keys(positions).map((k) => positions[k] || { symbol: k });
+    }
+    if (!list.length) {
+      tb.innerHTML = emptyRow(4, t('empty.positions'));
+      return;
+    }
+    tb.innerHTML = list.map((p) => {
+      const d = dirInfo(p.side);
+      return '<tr>' +
+        '<td class="mono">' + esc(p.symbol) + '</td>' +
+        '<td><span class="dir ' + d.cls + '">' + esc(d.label) + '</span></td>' +
+        '<td class="num">' + esc(fmtNum(p.qty)) + '</td>' +
+        '<td class="num">' + esc(fmtNum(p.entry_px)) + '</td>' +
+        '</tr>';
+    }).join('');
+  }
+
+  function orderStatusBadge(status) {
+    const s = String(status === null || status === undefined ? '' : status).toUpperCase();
+    let cls = 'badge-gray';
+    if (s === 'FILLED') cls = 'badge-green';
+    else if (s === 'REJECTED') cls = 'badge-red';
+    else if (s === 'DRY_RUN') cls = 'badge-orange';
+    return '<span class="badge ' + cls + '">' + esc(s || '—') + '</span>';
+  }
+
+  function renderOrders(orders) {
+    const tb = $('ordersBody');
+    const list = Array.isArray(orders) ? orders : [];
+    if (!list.length) {
+      tb.innerHTML = emptyRow(7, t('empty.orders'));
+      return;
+    }
+    tb.innerHTML = list.map((o) => {
+      o = o || {};
+      const sideU = String(o.side || '').toUpperCase();
+      const sideCls = sideU === 'BUY' ? 'long' : sideU === 'SELL' ? 'short' : 'flat';
+      return '<tr>' +
+        '<td class="mono dim">' + esc(fmtTime(o.created_at)) + '</td>' +
+        '<td class="mono">' + esc(o.symbol) + '</td>' +
+        '<td><span class="dir ' + sideCls + '">' + esc(sideU || '—') + '</span></td>' +
+        '<td class="num">' + esc(fmtNum(o.qty)) + '</td>' +
+        '<td>' + (o.reduce_only ? '<span class="badge badge-gray">reduceOnly</span>' : '<span class="dim">—</span>') + '</td>' +
+        '<td>' + orderStatusBadge(o.status) + '</td>' +
+        '<td class="num">' + esc(fmtNum(o.avg_price)) + '</td>' +
+        '</tr>';
+    }).join('');
+  }
+
+  function renderTables(s) {
+    renderTargets(s ? s.targets : null);
+    renderPositions(s ? s.positions : null);
+    renderOrders(s ? s.recent_orders : null);
+  }
+
+  function renderVerify(d) {
+    const box = $('verifyBox');
+    if (!d || !Array.isArray(d.steps)) {
+      box.classList.add('hidden');
+      return;
+    }
+    box.classList.remove('hidden');
+    const sum = $('verifySummary');
+    sum.textContent = d.ok ? t('verify.ok') : t('verify.fail');
+    sum.className = 'verify-summary ' + (d.ok ? 'ok' : 'bad');
+    $('verifyList').innerHTML = d.steps.map((st) => {
+      st = st || {};
+      const ok = !!st.ok;
+      return '<li class="verify-item ' + (ok ? 'v-ok' : 'v-bad') + '">' +
+        '<span class="v-icon">' + (ok ? '✓' : '✗') + '</span>' +
+        '<span class="v-name">' + esc(st.name) + '</span>' +
+        '<span class="v-detail">' + esc(st.detail === null || st.detail === undefined ? '' : st.detail) + '</span>' +
+        '</li>';
+    }).join('');
+  }
+
+  /* ============================== logs ============================== */
+  function appendLogs(lines) {
+    const box = $('logsBox');
+    const pinned = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < lines.length; i++) {
+      const line = String(lines[i]);
+      const div = document.createElement('div');
+      let cls = 'log-line';
+      if (/error|panic|失败|错误/i.test(line)) cls += ' log-err';
+      else if (/warn|警告/i.test(line)) cls += ' log-warn';
+      div.className = cls;
+      div.textContent = line;
+      frag.appendChild(div);
+    }
+    box.appendChild(frag);
+    while (box.children.length > 200) box.removeChild(box.firstChild);
+    if (pinned) box.scrollTop = box.scrollHeight;
+  }
+
+  async function pollLogs() {
+    if (dead || logsInflight || !TOKEN || currentView !== 'run') return;
+    logsInflight = true;
+    try {
+      const d = await fetchJSON('/api/logs?since=' + logNext);
+      delete lastToastBySrc.logs;
+      if (d && Array.isArray(d.lines) && d.lines.length) appendLogs(d.lines);
+      if (d && typeof d.next === 'number') logNext = d.next;
+    } catch (e) {
+      if (!e.network) toastOnce('logs', e.message, 'error');
+    } finally {
+      logsInflight = false;
+    }
+  }
+
+  /* ============================== status polling ============================== */
+  async function pollStatus() {
+    if (dead || statusInflight || !TOKEN) return;
+    statusInflight = true;
+    try {
+      const d = await fetchJSON('/api/status');
+      setSetupNeeded(false);
+      delete lastToastBySrc.status;
+      lastStatus = d;
+      renderStatus(d);
+      renderTables(d);
+    } catch (e) {
+      if (e.network) return;
+      if (e.status === 400) {
+        setSetupNeeded(true);
+        if (currentView === 'run') switchView('setup');
+      } else {
+        toastOnce('status', e.message, 'error');
+      }
+    } finally {
+      statusInflight = false;
+    }
+  }
+
+  /* ============================== setup form ============================== */
+  function setSecret(id, v) {
+    $(id).value = v === MASK ? MASK : (v || '');
+  }
+
+  function fillForm(cfg) {
+    cfg = cfg || {};
+    $('f_base_url').value = cfg.base_url || '';
+    $('f_strategy').value = cfg.strategy || '';
+    $('f_exchange').value = EXCHANGES.indexOf(cfg.exchange_name) >= 0 ? cfg.exchange_name : 'binance';
+    $('f_mode').value = MODES.indexOf(cfg.mode) >= 0 ? cfg.mode : 'equity_weight';
+    $('f_fixed_notional').value =
+      cfg.fixed_notional_usdt === null || cfg.fixed_notional_usdt === undefined
+        ? ''
+        : String(cfg.fixed_notional_usdt);
+    $('f_dry_run').checked = cfg.dry_run === undefined ? true : !!cfg.dry_run;
+    $('f_poll').value =
+      cfg.poll_interval_sec === null || cfg.poll_interval_sec === undefined
+        ? '60'
+        : String(cfg.poll_interval_sec);
+    $('f_on_expire').value = ON_EXPIRE.indexOf(cfg.on_expire) >= 0 ? cfg.on_expire : 'flatten';
+    setSecret('f_token', cfg.token);
+    setSecret('f_api_key', cfg.api_key);
+    setSecret('f_api_secret', cfg.api_secret);
+    setSecret('f_passphrase', cfg.passphrase);
+    updateConditionalFields();
+  }
+
+  function updateConditionalFields() {
+    $('passphraseField').classList.toggle('hidden', $('f_exchange').value !== 'okx');
+    $('fixedNotionalField').classList.toggle('hidden', $('f_mode').value !== 'fixed_notional');
+  }
+
+  async function loadConfig() {
+    try {
+      const d = await fetchJSON('/api/config');
+      configOk = !!(d && d.config);
+      fillForm(d ? d.config : null);
+    } catch (e) {
+      if (e.network) return;
+      configOk = false;
+      fillForm(null);
+    }
+  }
+
+  function showCfgError(msg) {
+    const el = $('cfgError');
+    el.textContent = msg;
+    el.classList.remove('hidden');
+  }
+
+  async function saveConfig() {
+    $('cfgError').classList.add('hidden');
+    const fnRaw = $('f_fixed_notional').value;
+    const body = {
+      config: {
+        base_url: $('f_base_url').value.trim(),
+        token: $('f_token').value,
+        strategy: $('f_strategy').value.trim(),
+        exchange_name: $('f_exchange').value,
+        api_key: $('f_api_key').value,
+        api_secret: $('f_api_secret').value,
+        passphrase: $('f_passphrase').value,
+        mode: $('f_mode').value,
+        fixed_notional_usdt: fnRaw === '' ? 0 : Number(fnRaw),
+        dry_run: $('f_dry_run').checked,
+        poll_interval_sec: Number($('f_poll').value) || 60,
+        on_expire: $('f_on_expire').value
+      }
+    };
+    try {
+      await fetchJSON('/api/config', { method: 'POST', body: JSON.stringify(body) });
+      toast(t('toast.saved'), 'success');
+      configOk = true;
+      await loadConfig();
+      pollStatus();
+    } catch (e) {
+      if (e.network) return;
+      showCfgError(e.message);
+    }
+  }
+
+  async function doVerify() {
+    $('cfgError').classList.add('hidden');
+    try {
+      const d = await fetchJSON('/api/verify', { method: 'POST' });
+      lastVerify = d;
+      renderVerify(d);
+    } catch (e) {
+      if (e.network) return;
+      lastVerify = null;
+      renderVerify(null);
+      showCfgError(e.message);
+    }
+  }
+
+  /* ============================== run controls ============================== */
+  async function runAction(path, okKey) {
+    try {
+      await fetchJSON(path, { method: 'POST' });
+      toast(t(okKey), 'success');
+      pollStatus();
+    } catch (e) {
+      if (e.network) return;
+      toast(e.message, 'error');
+    }
+  }
+
+  /* ============================== events ============================== */
+  function wireEvents() {
+    document.querySelectorAll('.tab').forEach((b) => {
+      b.addEventListener('click', () => switchView(b.getAttribute('data-view')));
+    });
+
+    $('langBtn').addEventListener('click', () => {
+      lang = lang === 'zh' ? 'en' : 'zh';
+      try {
+        localStorage.setItem('stg_lang', lang);
+      } catch (e) { /* ignore */ }
+      applyLang();
+    });
+
+    $('quitBtn').addEventListener('click', async () => {
+      if (!(await confirmDialog(t('confirm.quit')))) return;
+      try {
+        await fetchJSON('/api/quit', { method: 'POST' });
+      } catch (e) {
+        if (!e.network) toast(e.message, 'error');
+      }
+      onServerGone();
+    });
+
+    $('retryBtn').addEventListener('click', () => {
+      location.reload();
+    });
+
+    $('startBtn').addEventListener('click', () => runAction('/api/run/start', 'toast.started'));
+    $('stopBtn').addEventListener('click', () => runAction('/api/run/stop', 'toast.stopped'));
+    $('onceBtn').addEventListener('click', () => runAction('/api/run/once', 'toast.once_ok'));
+
+    $('flattenBtn').addEventListener('click', async () => {
+      if (!(await confirmDialog(t('confirm.flatten')))) return;
+      runAction('/api/flatten', 'toast.flatten_ok');
+    });
+
+    $('saveBtn').addEventListener('click', saveConfig);
+    $('verifyBtn').addEventListener('click', doVerify);
+    $('goRunBtn').addEventListener('click', () => switchView('run'));
+
+    $('f_exchange').addEventListener('change', updateConditionalFields);
+    $('f_mode').addEventListener('change', updateConditionalFields);
+
+    $('modalOk').addEventListener('click', () => closeModal(true));
+    $('modalCancel').addEventListener('click', () => closeModal(false));
+    $('modal').addEventListener('click', (e) => {
+      if (e.target && e.target.classList && e.target.classList.contains('modal-backdrop')) {
+        closeModal(false);
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !$('modal').classList.contains('hidden')) closeModal(false);
+    });
+  }
+
+  /* ============================== init ============================== */
+  async function init() {
+    applyLang();
+    wireEvents();
+    renderStatus(null);
+    renderTables(null);
+
+    if (!TOKEN) {
+      $('overlayToken').classList.remove('hidden');
+      return;
+    }
+
+    await loadConfig();
+    switchView(configOk ? 'run' : 'setup');
+
+    statusTimer = setInterval(pollStatus, 5000);
+    logTimer = setInterval(pollLogs, 2000);
+    pollStatus();
+    pollLogs();
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>
