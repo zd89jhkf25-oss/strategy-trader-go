@@ -1,0 +1,24 @@
+# strategy-trader-go configuration
+# Replace every ⚠️ field, then run: strategy-trader test
+
+server:
+  base_url: "https://strategy-api.example.com"   # ⚠️ the address published by the strategy service
+  token: "axp_<paste-token-here>"                # ⚠️ generate on your account page after subscribing
+
+strategy: "axiom_btc"                            # ⚠️ the strategy ID you subscribed to
+
+exchange:
+  name: "binance"        # binance / okx / gate
+  api_key: "..."         # ⚠️ exchange API key — trade permission only, withdrawals disabled
+  api_secret: "..."
+  passphrase: ""         # OKX only
+
+trading:
+  mode: "equity_weight"          # equity_weight (default) | fixed_notional
+  fixed_notional_usdt: 0         # only for fixed_notional mode
+  fixed_qty_base: 0              # only for daily fixed-quantity strategies
+  max_total_notional_usdt: 0     # optional hard cap on total exposure (0 = off)
+  max_leverage: 1
+  dry_run: true                  # strongly recommended for your first run
+  poll_interval_sec: 60
+  on_expire: "flatten"           # flatten | hold after the subscription grace period
