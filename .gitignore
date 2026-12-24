@@ -1,0 +1,21 @@
+# local runtime artifacts
+config.yaml
+data/
+strategy-trader.log
+*.log
+
+# internal planning documents — never publish
+方案.md
+*.private.md
+
+# build outputs
+/bin/
+/dist/
+strategy-trader
+strategy-trader.exe
+strategy-trader-go
+
+# editor/os noise
+.DS_Store
+.idea/
+.vscode/
