@@ -75,6 +75,10 @@ type model struct {
 	Intents   map[string]*OrderIntent `json:"intents"`
 	Signals   []signalLog             `json:"signals,omitempty"`
 	ExpiresAt *time.Time              `json:"expires_at,omitempty"`
+	// StrategyVersion pins the first observed server strategy version. A
+	// later change blocks new entries until the operator reviews and resets
+	// the profile state.
+	StrategyVersion string `json:"strategy_version,omitempty"`
 }
 
 const (
@@ -333,6 +337,28 @@ func (s *Store) SetExpiresAt(strategyID string, t *time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.m.ExpiresAt = t
+	return s.saveLocked()
+}
+
+// GetStrategyVersion returns the pinned strategy version ("" if none seen).
+func (s *Store) GetStrategyVersion(strategyID string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.m.StrategyVersion, nil
+}
+
+// SetStrategyVersion pins the strategy version once; later calls that would
+// change it are rejected so the pin survives restarts.
+func (s *Store) SetStrategyVersion(strategyID, version string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.m.StrategyVersion != "" && s.m.StrategyVersion != version {
+		return fmt.Errorf("strategy version already pinned as %q", s.m.StrategyVersion)
+	}
+	if s.m.StrategyVersion == version {
+		return nil
+	}
+	s.m.StrategyVersion = version
 	return s.saveLocked()
 }
 

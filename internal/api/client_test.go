@@ -138,3 +138,49 @@ func TestInvalidConfigRejected(t *testing.T) {
 		t.Fatal("empty token accepted")
 	}
 }
+
+// TestStateNearExpiryRefetchFull: when the replayed snapshot is near (or
+// past) expiry, the client forces one full fetch so a renewed subscription's
+// live expires_at is honored even though the seq is unchanged.
+func TestStateNearExpiryRefetchFull(t *testing.T) {
+	now := time.Now().UTC()
+	near := now.Add(20 * time.Minute)
+	far := now.Add(48 * time.Hour)
+	mk := func(exp time.Time) proto.StateResponse {
+		return proto.StateResponse{
+			StrategyID: "axiom_btc", StrategyVersion: "v1", Seq: 7,
+			BarCloseTime: now, IssuedAt: now, IntervalMin: 30, ExpiresAt: &exp,
+			Symbols: []proto.SymbolTarget{{Symbol: "BTCUSDT", TargetPos: 1, Weight: 1}},
+		}
+	}
+	var calls int
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.URL.Query().Get("since_seq") == "7" {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		exp := near
+		if calls > 1 {
+			exp = far // renewal happened server-side
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(mk(exp))
+	})
+	c, _ := newTestClient(t, h)
+	ctx := context.Background()
+
+	if _, err := c.State(ctx, "axiom_btc"); err != nil {
+		t.Fatalf("first State: %v", err)
+	}
+	got, err := c.State(ctx, "axiom_btc")
+	if err != nil {
+		t.Fatalf("second State: %v", err)
+	}
+	if got.ExpiresAt == nil || !got.ExpiresAt.After(far.Add(-time.Minute)) {
+		t.Fatalf("renewed expiry not picked up: %v", got.ExpiresAt)
+	}
+	if calls != 3 {
+		t.Fatalf("calls = %d, want 3 (full, 304, refetch)", calls)
+	}
+}

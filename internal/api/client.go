@@ -127,10 +127,27 @@ func (c *Client) State(ctx context.Context, strategyID string) (proto.StateRespo
 		c.mu.Lock()
 		last := c.lastResp
 		c.mu.Unlock()
-		if last != nil {
-			return *last, nil
+		if last == nil {
+			return proto.StateResponse{}, errors.New("api returned 304 without a prior snapshot")
 		}
-		return proto.StateResponse{}, errors.New("api returned 304 without a prior snapshot")
+		// The replayed snapshot carries the ExpiresAt captured at fetch time,
+		// and renewals do not bump seq. Near (or past) expiry, force one full
+		// fetch — the server injects the live subscription expiry into every
+		// 200 response — so a renewed subscription is honored immediately.
+		if last.ExpiresAt != nil && time.Until(*last.ExpiresAt) < time.Hour {
+			full := fmt.Sprintf("%s/v1/open/strategies/%s/state", c.baseURL, url.PathEscape(strategyID))
+			var fresh proto.StateResponse
+			nm2, err := c.getJSONState(ctx, full, &fresh)
+			if err == nil && !nm2 {
+				c.mu.Lock()
+				c.lastSeq = fresh.Seq
+				cp := fresh
+				c.lastResp = &cp
+				c.mu.Unlock()
+				return fresh, nil
+			}
+		}
+		return *last, nil
 	}
 	c.mu.Lock()
 	c.lastSeq = state.Seq
