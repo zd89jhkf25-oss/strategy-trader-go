@@ -81,10 +81,12 @@ Historical backtests of the strategies — each starts with **1,000 USDT** (USDT
 | BTC / ETH / SOL / Multi-coin (30-minute bars) | ✅ | ✅ | ✅ |
 | BTC Daily A / B (daily bars) | ✅ | ✅ | ✅ |
 
+> **Exchange testing status**: real-order end-to-end testing (opening, resizing, reduce-only flatten, restart reconciliation) has so far been performed on the **Binance USDⓈ-M Futures Testnet** (`https://demo-fapi.binance.com`) only. The Gate and OKX adapters are covered by unit tests (mocks validated against official API behavior) but have **not** been exercised on a live testnet yet — if you use them, start on the exchange's demo/testnet with a small size.
+
 Position sizing modes:
 
 - **Equity × weight** (default, recommended): target notional = account equity × strategy weight; total exposure capped at 1x;
-- **Fixed notional**: a fixed USDT amount per entry — good for small accounts;
+- **Fixed notional**: the configured USDT amount is the full-allocation budget; each symbol is sized `amount × its target weight` (total exposure never exceeds the configured amount) — good for small accounts;
 - **Fixed quantity** (daily strategies, `fixed_qty_base`): base quantity per unit weight, as specified by the strategy's sizing policy.
 
 Execution discipline (built in, nothing to configure):
@@ -94,7 +96,8 @@ Execution discipline (built in, nothing to configure):
 - Idempotent orders: after a timeout, restart or network blip the client reconciles and **never double-enters**;
 - Signal not updated for more than 2 bars → no new entries, warning shown (STALE protection);
 - Subscription expiry → no new entries immediately; after a 24-hour grace period positions are flattened with `reduceOnly` orders by default (can be set to `hold`);
-- Hard risk limits: 1x leverage for 30m strategies (daily strategies follow the leverage in the strategy policy), optional total-notional cap, exchange minimum-quantity validation, auto-halt after repeated failures.
+- Hard risk limits: 1x leverage for 30m strategies (daily strategies follow the leverage in the signed strategy policy — ETF strategies run 5x, the protocol rejects anything above 20x), optional total-notional cap, exchange minimum-quantity validation, auto-halt after repeated failures;
+- Single-instance lock: the same profile cannot be driven by two processes at once (a stale lock from a crash clears after 10 minutes).
 
 ## Getting started (two ways)
 

@@ -20,7 +20,8 @@ profiles:
       #                      # "https://demo-fapi.binance.com" for Binance Futures Testnet
     trading:
       mode: "equity_weight"          # equity_weight (default) | fixed_notional
-      fixed_notional_usdt: 0         # only for fixed_notional mode
+      fixed_notional_usdt: 0         # fixed_notional mode: full-allocation budget; each
+                                     # symbol is sized amount × its target weight
       fixed_qty_base: 0              # only for daily fixed-quantity strategies
       max_total_notional_usdt: 0     # optional hard cap on total exposure (0 = off)
       max_leverage: 1
