@@ -219,6 +219,14 @@ func TestGateAdapter(t *testing.T) {
 			_, _ = io.WriteString(w, `[{"contract":"BTC_USDT","size":"100","entry_price":"49000","mode":"single"}]`)
 		case "/futures/usdt/tickers":
 			_, _ = io.WriteString(w, `[{"mark_price":"50000","last":"49999"}]`)
+		case "/futures/usdt/orders/t-cid123":
+			// Single-order lookup by custom text id.
+			_, _ = io.WriteString(w, `{"id":"777","contract":"BTC_USDT","size":"100","left":"0",
+				"fill_price":"50000","status":"finished","text":"t-cid123",
+				"finish_time":1700000000.5,"reduce_only":true}`)
+		case "/futures/usdt/orders/t-missing":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"label":"ORDER_NOT_FOUND","message":"order not found"}`)
 		case "/futures/usdt/orders":
 			switch r.Method {
 			case http.MethodPost:
@@ -244,10 +252,8 @@ func TestGateAdapter(t *testing.T) {
 					"fill_price":"50000","status":"finished","text":"t-cid123",
 					"finish_time":1700000000.5,"reduce_only":true}`)
 			case http.MethodGet:
-				if r.URL.Query().Get("text") == "t-missing" {
-					w.WriteHeader(http.StatusNotFound)
-					_, _ = io.WriteString(w, `{"label":"ORDER_NOT_FOUND","message":"order not found"}`)
-					return
+				if r.URL.Query().Get("status") != "finished" {
+					t.Errorf("finished-list query missing status=finished: %v", r.URL.RawQuery)
 				}
 				_, _ = io.WriteString(w, `[]`)
 			}
@@ -326,6 +332,17 @@ func TestGateAdapter(t *testing.T) {
 	if err == nil || !IsNotFound(err) {
 		t.Fatalf("QueryByClientID missing err = %v, want IsNotFound", err)
 	}
+
+	found, err := ad.QueryByClientID(ctx, "BTCUSDT", "cid123")
+	if err != nil {
+		t.Fatalf("QueryByClientID by custom id: %v", err)
+	}
+	if found.ExchangeOrderID != "777" || found.ClientOrderID != "cid123" ||
+		found.Status != "FILLED" || !found.ReduceOnly {
+		t.Fatalf("unexpected queried order: %+v", found)
+	}
+	assertDecEq(t, found.FilledQty, "0.01")
+	assertDecEq(t, found.AvgPrice, "50000")
 
 	retryServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusTooManyRequests)

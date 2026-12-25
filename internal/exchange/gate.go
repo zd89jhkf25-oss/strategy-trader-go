@@ -523,45 +523,58 @@ func (g *gateAdapter) PlaceOrder(ctx context.Context, req OrderRequest) (Order, 
 	return g.mapOrder(o, inst.ContractSize, fb), nil
 }
 
+// QueryByClientID resolves an order by the custom t- id. Gate accepts the
+// custom id on the single-order endpoint while the order is in the book and
+// for ~60s after it finishes; the recent finished-orders list is scanned as a
+// fallback so retry-after-timeout recovery keeps working beyond that window.
+// The list endpoint deliberately receives status=finished: it has no text
+// filter, so the caller-side scan matches the exact wire id.
 func (g *gateAdapter) QueryByClientID(ctx context.Context, symbol, clientOrderID string) (Order, error) {
-	contract := gateSymbol(symbol)
 	wire := g.ids.wire(clientOrderID, "t-")
+	path := "/futures/usdt/orders/" + url.PathEscape(wire)
+	status, body, err := g.do(ctx, http.MethodGet, path, nil, nil, nil)
+	if err == nil {
+		var o gateOrder
+		if jerr := json.Unmarshal(body, &o); jerr != nil {
+			return Order{}, fmt.Errorf("parse gate order: %w", jerr)
+		}
+		if string(o.ID) != "" || o.Contract != "" {
+			return g.mapQueriedOrder(ctx, symbol, o)
+		}
+	} else if !IsNotFound(err) {
+		return Order{}, err
+	}
 	query := url.Values{}
-	query.Set("contract", contract)
-	query.Set("text", wire)
-	status, body, err := g.do(ctx, http.MethodGet, "/futures/usdt/orders", query, nil, nil)
+	if sym := strings.ToUpper(strings.TrimSpace(symbol)); sym != "" {
+		query.Set("contract", gateSymbol(sym))
+	}
+	query.Set("status", "finished")
+	query.Set("limit", "100")
+	status, body, err = g.do(ctx, http.MethodGet, "/futures/usdt/orders", query, nil, nil)
 	if err != nil {
 		return Order{}, err
 	}
-	trim := strings.TrimSpace(string(body))
-	if trim == "" || trim == "null" {
-		return Order{}, apiErrorWithNotFound(status, "ORDER_NOT_FOUND", "gate order not found")
-	}
-	var o gateOrder
 	var rows []gateOrder
-	if err := json.Unmarshal(body, &rows); err == nil {
-		if len(rows) == 0 {
-			return Order{}, apiErrorWithNotFound(status, "ORDER_NOT_FOUND", "gate order not found")
-		}
-		o = rows[0]
-	} else {
-		if err := json.Unmarshal(body, &o); err != nil {
-			return Order{}, fmt.Errorf("parse gate order: %w", err)
-		}
-		if string(o.ID) == "" && o.Contract == "" && o.Text == "" {
-			return Order{}, apiErrorWithNotFound(status, "ORDER_NOT_FOUND", "gate order not found")
+	if uerr := json.Unmarshal(body, &rows); uerr == nil {
+		for _, o := range rows {
+			if o.Text == wire {
+				return g.mapQueriedOrder(ctx, symbol, o)
+			}
 		}
 	}
+	return Order{}, apiErrorWithNotFound(status, "ORDER_NOT_FOUND", "gate order not found")
+}
+
+func (g *gateAdapter) mapQueriedOrder(ctx context.Context, symbol string, o gateOrder) (Order, error) {
 	sym := strings.ToUpper(strings.TrimSpace(symbol))
 	if sym == "" {
 		sym = gateToSymbol(o.Contract)
-		contract = gateSymbol(sym)
 	}
 	inst, err := g.Metadata(ctx, sym)
 	if err != nil {
 		return Order{}, err
 	}
-	fb := Order{Symbol: inst.Symbol, ClientOrderID: clientOrderID}
+	fb := Order{Symbol: inst.Symbol, ClientOrderID: g.ids.caller(o.Text, "t-")}
 	return g.mapOrder(o, inst.ContractSize, fb), nil
 }
 
