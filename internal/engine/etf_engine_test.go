@@ -28,7 +28,7 @@ func etfState(seq int64, action string, weight float64, sizing string) proto.Sta
 		StrategyID: "btc_etf_simple", StrategyVersion: "v1", ParamsHash: "h1",
 		Schema: proto.SchemaETF, Seq: seq, BarCloseTime: now, IssuedAt: now,
 		IntervalMin: 1440, ExpiresAt: &exp,
-		Policy: &proto.Policy{MaxLeverage: 5, GraceHours: 24, OnExpire: "flatten", Sizing: sizing},
+		Policy:  &proto.Policy{MaxLeverage: 5, GraceHours: 24, OnExpire: "flatten", Sizing: sizing},
 		Symbols: []proto.SymbolTarget{{Symbol: "BTCUSDT", Action: action, TargetWeight: w}},
 	}
 }
