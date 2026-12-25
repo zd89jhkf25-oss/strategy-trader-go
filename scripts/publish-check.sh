@@ -9,9 +9,10 @@ cd "$(dirname "$0")/.."
 fail=0
 
 echo "== privacy scan"
-# Real bearer tokens (24+ hex chars after axp_), internal hosts and admin surface.
+# Public-safe pattern shapes: real bearer tokens, RFC6598 CGNAT ranges and
+# admin surface. Internal-only names live in scripts/publish-banned.local
+# (gitignored) so this public checker does not leak them.
 patterns=(
-  'local-host'
   '100\.76\.'
   '100\.64\.'
   'axp_[0-9A-Za-z_-]{20,}'
@@ -20,6 +21,18 @@ patterns=(
   '/v1/admin|/admin/'
   '100\.74\.'
 )
+
+# Internal-only names: one regex per line; blank lines and # comments ignored.
+if [ -f scripts/publish-banned.local ]; then
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%%#*}"
+    line="$(printf '%s' "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+    if [ -n "$line" ]; then
+      patterns+=("$line")
+    fi
+  done < scripts/publish-banned.local
+fi
+
 for p in "${patterns[@]}"; do
   hits=$(grep -rInE "$p" --exclude-dir=.git --include='*.go' --include='*.md' --include='*.html' --include='*.yaml' --include='*.yml' --include='*.sh' --include='*.json' . \
     | grep -v '^./方案.md' | grep -v 'publish-check.sh' || true)
@@ -31,7 +44,7 @@ for p in "${patterns[@]}"; do
 done
 
 echo "== forbidden files"
-for f in 方案.md config.yaml strategy-trader.log; do
+for f in 方案.md config.yaml strategy-trader.log scripts/publish-banned.local; do
   if [ -e "$f" ] && git check-ignore -q "$f" 2>/dev/null || [ ! -e "$f" ]; then
     :
   else

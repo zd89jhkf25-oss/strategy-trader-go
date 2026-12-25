@@ -19,3 +19,11 @@ strategy-trader-go
 .DS_Store
 .idea/
 .vscode/
+
+# internal planning documents — never publish
+方案.md
+*.private.md
+scripts/publish-banned.local
+
+# local credentials (exchange demo/testnet keys) — never publish
+.env
