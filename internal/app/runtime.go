@@ -21,7 +21,8 @@ import (
 type Runtime struct {
 	mu      sync.Mutex
 	cfgPath string
-	cfg     *config.Config
+	profile string
+	cfg     *config.Profile
 	api     *api.Client
 	ex      exchange.Exchange
 	st      *statestore.Store
@@ -34,11 +35,14 @@ type Runtime struct {
 	logs     *LogRing
 }
 
-// New builds a runtime from a loaded config. stateDir defaults to
-// <config dir>/data.
-func New(cfgPath string, cfg *config.Config, logs *LogRing) (*Runtime, error) {
+// New builds one profile's runtime. State lives in
+// <config dir>/data/<profile>.
+func New(cfgPath, profileName string, cfg *config.Profile, logs *LogRing) (*Runtime, error) {
 	if cfg == nil {
-		return nil, errors.New("nil config")
+		return nil, errors.New("nil profile")
+	}
+	if !config.ValidProfileName(profileName) {
+		return nil, fmt.Errorf("invalid profile name %q", profileName)
 	}
 	if logs == nil {
 		logs = NewLogRing(500)
@@ -56,7 +60,7 @@ func New(cfgPath string, cfg *config.Config, logs *LogRing) (*Runtime, error) {
 		return nil, fmt.Errorf("exchange: %w", err)
 	}
 	dir := filepath.Dir(cfgPath)
-	stateDir := filepath.Join(dir, cfg.DataDir())
+	stateDir := filepath.Join(dir, "data", profileName)
 	st, err := statestore.Open(stateDir)
 	if err != nil {
 		return nil, fmt.Errorf("state: %w", err)
@@ -76,23 +80,20 @@ func New(cfgPath string, cfg *config.Config, logs *LogRing) (*Runtime, error) {
 		st.Close()
 		return nil, fmt.Errorf("engine: %w", err)
 	}
+	eng.Log = NewProfileLogger(logs)
 	return &Runtime{
-		cfgPath: cfgPath, cfg: cfg, api: cl, ex: ex, st: st, eng: eng,
+		cfgPath: cfgPath, profile: profileName, cfg: cfg, api: cl, ex: ex, st: st, eng: eng,
 		stateDir: stateDir, logs: logs,
 	}, nil
 }
 
-// ReloadConfig re-reads the config file and rebuilds the runtime pieces.
+// Rebuild replaces the runtime pieces from a new profile definition.
 // It refuses while running.
-func (r *Runtime) ReloadConfig() error {
+func (r *Runtime) Rebuild(cfg *config.Profile) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.running {
 		return errors.New("stop the trader before changing the configuration")
-	}
-	cfg, err := config.Load(r.cfgPath)
-	if err != nil {
-		return err
 	}
 	cl, err := api.New(cfg.Server.BaseURL, cfg.Server.Token, nil)
 	if err != nil {
@@ -106,8 +107,7 @@ func (r *Runtime) ReloadConfig() error {
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(r.cfgPath)
-	st, err := statestore.Open(filepath.Join(dir, cfg.DataDir()))
+	st, err := statestore.Open(r.stateDir)
 	if err != nil {
 		return err
 	}
@@ -131,11 +131,13 @@ func (r *Runtime) ReloadConfig() error {
 	return nil
 }
 
-func (r *Runtime) Config() *config.Config {
+func (r *Runtime) Config() *config.Profile {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.cfg
 }
+
+func (r *Runtime) Profile() string { return r.profile }
 
 func (r *Runtime) Running() bool {
 	r.mu.Lock()
@@ -379,3 +381,13 @@ func (r *Runtime) Verify(ctx context.Context) VerifyResult {
 
 // MkdirState ensures the data directory exists (call after New).
 func (r *Runtime) StateDir() string { return r.stateDir }
+
+// StatusText exposes the engine status string for UI summaries.
+func (r *Runtime) StatusText() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.eng == nil {
+		return ""
+	}
+	return r.eng.Status()
+}

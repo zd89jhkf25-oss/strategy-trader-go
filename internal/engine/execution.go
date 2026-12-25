@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"sort"
 	"time"
 
@@ -345,7 +344,7 @@ func (e *Engine) openPositionQty(ctx context.Context, symbol string, target int,
 	qty = in.RoundDownBase(qty)
 	minQtyBase := in.ToBaseQty(in.MinQty)
 	if qty.LessThanOrEqual(decimal.Zero) || (!minQtyBase.IsZero() && qty.LessThan(minQtyBase)) {
-		slog.Warn("fixed-unit target below minimum quantity; skipping", "symbol", symbol, "qty", qty)
+		e.Log.Warn("fixed-unit target below minimum quantity; skipping", "symbol", symbol, "qty", qty)
 		return nil
 	}
 	mark, err := e.ex.MarkPrice(ctx, symbol)
@@ -353,7 +352,7 @@ func (e *Engine) openPositionQty(ctx context.Context, symbol string, target int,
 		return fmt.Errorf("mark price %s: %w", symbol, err)
 	}
 	if in.MinNotional.IsPositive() && qty.Mul(mark).LessThan(in.MinNotional) {
-		slog.Warn("fixed-unit target below exchange minimum notional; skipping", "symbol", symbol)
+		e.Log.Warn("fixed-unit target below exchange minimum notional; skipping", "symbol", symbol)
 		return nil
 	}
 	side := "BUY"
@@ -421,11 +420,11 @@ func (e *Engine) resizePosition(ctx context.Context, symbol string, side int, cu
 	deltaQty := in.RoundDownBase(deltaNotional.Div(mark))
 	minQtyBase := in.ToBaseQty(in.MinQty)
 	if deltaQty.LessThanOrEqual(decimal.Zero) || (!minQtyBase.IsZero() && deltaQty.LessThan(minQtyBase)) {
-		slog.Warn("resize below minimum quantity; skipping", "symbol", symbol, "qty", deltaQty, "min_qty", minQtyBase)
+		e.Log.Warn("resize below minimum quantity; skipping", "symbol", symbol, "qty", deltaQty, "min_qty", minQtyBase)
 		return nil
 	}
 	if in.MinNotional.IsPositive() && deltaQty.Mul(mark).LessThan(in.MinNotional) {
-		slog.Warn("resize below exchange minimum notional; skipping", "symbol", symbol)
+		e.Log.Warn("resize below exchange minimum notional; skipping", "symbol", symbol)
 		return nil
 	}
 	orderSide := "BUY"
@@ -440,11 +439,11 @@ func (e *Engine) resizePosition(ctx context.Context, symbol string, side int, cu
 		}
 		reduce = true
 		if !deltaQty.LessThan(curQty) {
-			slog.Warn("resize decrease covers the whole position; skipping", "symbol", symbol)
+			e.Log.Warn("resize decrease covers the whole position; skipping", "symbol", symbol)
 			return nil
 		}
 		if !minQtyBase.IsZero() && curQty.Sub(deltaQty).LessThan(minQtyBase) {
-			slog.Warn("resize decrease would leave dust below minimum; skipping", "symbol", symbol)
+			e.Log.Warn("resize decrease would leave dust below minimum; skipping", "symbol", symbol)
 			return nil
 		}
 	}
@@ -468,7 +467,7 @@ func (e *Engine) resizePosition(ctx context.Context, symbol string, side int, cu
 	}
 	if err != nil {
 		if increase {
-			slog.Error("resize increase failed; retrying next bar", "symbol", symbol, "err", err)
+			e.Log.Error("resize increase failed; retrying next bar", "symbol", symbol, "err", err)
 			return nil
 		}
 		return fmt.Errorf("resize decrease %s: %w", symbol, err)
@@ -550,11 +549,11 @@ func (e *Engine) openPosition(ctx context.Context, symbol string, target int, no
 	qty := in.RoundDownBase(notional.Div(mark))
 	minQtyBase := in.ToBaseQty(in.MinQty)
 	if qty.LessThanOrEqual(decimal.Zero) || (!minQtyBase.IsZero() && qty.LessThan(minQtyBase)) {
-		slog.Warn("target notional below minimum quantity; skipping", "symbol", symbol, "qty", qty, "min_qty", minQtyBase)
+		e.Log.Warn("target notional below minimum quantity; skipping", "symbol", symbol, "qty", qty, "min_qty", minQtyBase)
 		return nil
 	}
 	if in.MinNotional.IsPositive() && qty.Mul(mark).LessThan(in.MinNotional) {
-		slog.Warn("target notional below exchange minimum notional; skipping", "symbol", symbol)
+		e.Log.Warn("target notional below exchange minimum notional; skipping", "symbol", symbol)
 		return nil
 	}
 	side := "BUY"

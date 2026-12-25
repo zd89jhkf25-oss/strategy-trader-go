@@ -120,3 +120,9 @@ func SetupLogging(ring *LogRing, logPath string) {
 	}
 	slog.SetDefault(slog.New(fanoutHandler{ring: ring, out: out}))
 }
+
+// NewProfileLogger returns a logger that feeds exactly one profile's ring
+// (the UI log panel for that profile).
+func NewProfileLogger(ring *LogRing) *slog.Logger {
+	return slog.New(fanoutHandler{ring: ring})
+}

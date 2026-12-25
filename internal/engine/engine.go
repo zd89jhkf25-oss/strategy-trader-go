@@ -74,6 +74,8 @@ type Engine struct {
 	ex  exchange.Exchange
 	api DataAPI
 	Now func() time.Time
+	// Log receives this engine's runtime warnings; defaults to slog.Default().
+	Log *slog.Logger
 
 	initialized  bool
 	leverageSet  map[string]bool
@@ -108,6 +110,7 @@ func New(cfg Config, st *statestore.Store, ex exchange.Exchange, api DataAPI) (*
 	return &Engine{
 		cfg: cfg, st: st, ex: ex, api: api,
 		Now:         func() time.Time { return time.Now().UTC().Truncate(time.Second) },
+		Log:         slog.Default(),
 		leverageSet: make(map[string]bool),
 		status:      StateActive,
 	}, nil
@@ -132,7 +135,7 @@ func (e *Engine) Run(ctx context.Context) {
 	defer t.Stop()
 	for {
 		if err := e.Step(ctx); err != nil {
-			slog.Error("engine step failed", "strategy", e.cfg.StrategyID, "err", err)
+			e.Log.Error("engine step failed", "strategy", e.cfg.StrategyID, "err", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -200,7 +203,7 @@ func (e *Engine) Step(ctx context.Context) error {
 		}
 		if now.After(state.BarCloseTime.Add(2 * time.Duration(state.IntervalMin) * time.Minute)) {
 			e.status = StateStale
-			slog.Warn("strategy state is stale; blocking new entries", "strategy", e.cfg.StrategyID, "bar_close", state.BarCloseTime)
+			e.Log.Warn("strategy state is stale; blocking new entries", "strategy", e.cfg.StrategyID, "bar_close", state.BarCloseTime)
 			return nil
 		}
 		if state.Seq <= applied.Seq {
