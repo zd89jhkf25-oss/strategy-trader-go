@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os/exec"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,11 +32,18 @@ import (
 
 const maskedSecret = "********"
 
+type profileRuntime struct {
+	name  string
+	cfg   *config.Profile
+	rt    *app.Runtime
+	ring  *app.LogRing
+	valid bool
+}
+
 type Server struct {
 	mu      sync.Mutex
 	cfgPath string
-	logs    *app.LogRing
-	rt      *app.Runtime
+	tok     map[string]*profileRuntime
 	token   string
 	ln      net.Listener
 	srv     *http.Server
@@ -44,8 +52,9 @@ type Server struct {
 }
 
 // New prepares a server bound to a random loopback port. cfgPath is where
-// the config file is expected; it may not exist yet (setup mode).
-func New(cfgPath string, logs *app.LogRing) (*Server, error) {
+// the config file is expected; it may not exist yet (setup mode). Invalid
+// profiles are loaded as editable-but-not-runnable entries.
+func New(cfgPath string) (*Server, error) {
 	tok := make([]byte, 16)
 	if _, err := rand.Read(tok); err != nil {
 		return nil, err
@@ -54,12 +63,14 @@ func New(cfgPath string, logs *app.LogRing) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{cfgPath: cfgPath, logs: logs, token: hex.EncodeToString(tok), ln: ln, quit: make(chan struct{})}
-	s.loadRuntime()
+	s := &Server{cfgPath: cfgPath, tok: map[string]*profileRuntime{}, token: hex.EncodeToString(tok), ln: ln, quit: make(chan struct{})}
+	s.loadProfiles()
 	mux := http.NewServeMux()
 	mux.Handle("/", webui.Handler())
+	mux.HandleFunc("GET /api/profiles", s.auth(s.handleProfiles))
 	mux.HandleFunc("GET /api/config", s.auth(s.handleConfigGet))
 	mux.HandleFunc("POST /api/config", s.auth(s.handleConfigSet))
+	mux.HandleFunc("POST /api/profile/delete", s.auth(s.handleProfileDelete))
 	mux.HandleFunc("POST /api/verify", s.auth(s.handleVerify))
 	mux.HandleFunc("POST /api/run/start", s.auth(s.handleRunStart))
 	mux.HandleFunc("POST /api/run/stop", s.auth(s.handleRunStop))
@@ -90,11 +101,12 @@ func (s *Server) Quit() <-chan struct{} { return s.quit }
 func (s *Server) RequestShutdown() {
 	s.quitOne.Do(func() {
 		s.mu.Lock()
-		rt := s.rt
-		s.mu.Unlock()
-		if rt != nil {
-			rt.Stop()
-			rt.Close()
+		defer s.mu.Unlock()
+		for _, p := range s.tok {
+			if p.rt != nil {
+				p.rt.Stop()
+				p.rt.Close()
+			}
 		}
 		close(s.quit)
 	})
@@ -123,27 +135,41 @@ func (s *Server) Start(headless bool) error {
 	}
 }
 
-func (s *Server) loadRuntime() {
+func (s *Server) loadProfiles() {
 	cfg, err := config.Load(s.cfgPath)
 	if err != nil {
-		slog.Info("no valid config yet; UI starts in setup mode", "path", s.cfgPath, "err", err)
+		if !errors.Is(err, config.ErrNotExist) {
+			slog.Warn("config load failed; UI starts in setup mode", "err", err)
+		}
 		return
 	}
-	rt, err := app.New(s.cfgPath, cfg, s.logs)
-	if err != nil {
-		slog.Warn("runtime build failed; UI starts in setup mode", "err", err)
-		return
+	for _, name := range cfg.Names() {
+		p := cfg.Profiles[name]
+		pr := &profileRuntime{name: name, cfg: p, ring: app.NewLogRing(500), valid: true}
+		rt, err := app.New(s.cfgPath, name, p, pr.ring)
+		if err != nil {
+			slog.Warn("profile runtime build failed; editable only", "profile", name, "err", err)
+			pr.valid = false
+		} else {
+			pr.rt = rt
+		}
+		s.tok[name] = pr
 	}
-	s.rt = rt
+	slog.Info("profiles loaded", "count", len(s.tok), "default", cfg.Default())
 }
 
-func (s *Server) runtime() (*app.Runtime, error) {
+func (s *Server) profile(r *http.Request) (*profileRuntime, error) {
+	name := strings.TrimSpace(r.URL.Query().Get("profile"))
+	if name == "" {
+		return nil, errors.New("profile parameter required")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.rt == nil {
-		return nil, errors.New("no valid configuration; complete the setup form first")
+	p, ok := s.tok[name]
+	if !ok {
+		return nil, fmt.Errorf("unknown profile %q", name)
 	}
-	return s.rt, nil
+	return p, nil
 }
 
 func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
@@ -182,6 +208,12 @@ func writeErr(w http.ResponseWriter, err error) {
 	writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 }
 
+func writeNotFound(w http.ResponseWriter, err error) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusNotFound)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+}
+
 func readBody(r *http.Request, v any) error {
 	b, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
@@ -217,23 +249,71 @@ func mask(v string) string {
 	return maskedSecret
 }
 
-func (s *Server) handleConfigGet(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.rt == nil {
-		cfg, err := config.Load(s.cfgPath)
-		if err != nil {
-			writeJSON(w, http.StatusOK, map[string]any{"config": nil})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"config": cfgToUI(cfg)})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"config": cfgToUI(s.rt.Config())})
+func toF(d decimal.Decimal) float64 { return d.InexactFloat64() }
+
+func fromF(f float64) decimal.Decimal { return decimal.NewFromFloat(f) }
+
+type profileSummary struct {
+	Name          string `json:"name"`
+	Strategy      string `json:"strategy"`
+	Exchange      string `json:"exchange"`
+	DryRun        bool   `json:"dry_run"`
+	Running       bool   `json:"running"`
+	Status        string `json:"status"`
+	Valid         bool   `json:"valid"`
+	SharedAccount bool   `json:"shared_account"`
 }
 
-func cfgToUI(c *config.Config) uiConfig {
-	out := uiConfig{
+func (s *Server) handleProfiles(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg, _ := config.Load(s.cfgPath)
+	names := make([]string, 0, len(s.tok))
+	for n := range s.tok {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	shared := s.sharedAccountNoLock(names)
+	out := make([]profileSummary, 0, len(names))
+	for _, n := range names {
+		p := s.tok[n]
+		sum := profileSummary{Name: n, Strategy: p.cfg.Strategy, Exchange: p.cfg.Exchange.Name, DryRun: p.cfg.Trading.DryRun, Valid: p.valid, SharedAccount: shared[n]}
+		if p.rt != nil {
+			sum.Running = p.rt.Running()
+			sum.Status = p.rt.StatusText()
+		}
+		out = append(out, sum)
+	}
+	def := ""
+	if cfg != nil {
+		def = cfg.Default()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"profiles": out, "default": def})
+}
+
+func (s *Server) sharedAccountNoLock(names []string) map[string]bool {
+	seen := map[string][]string{}
+	for _, n := range names {
+		p := s.tok[n]
+		if p == nil || p.cfg == nil {
+			continue
+		}
+		key := p.cfg.Exchange.Name + "|" + p.cfg.Exchange.APIKey
+		seen[key] = append(seen[key], n)
+	}
+	out := map[string]bool{}
+	for _, group := range seen {
+		if len(group) > 1 {
+			for _, n := range group {
+				out[n] = true
+			}
+		}
+	}
+	return out
+}
+
+func cfgToUI(c *config.Profile) uiConfig {
+	return uiConfig{
 		BaseURL:           c.Server.BaseURL,
 		Token:             mask(c.Server.Token),
 		Strategy:          c.Strategy,
@@ -249,13 +329,44 @@ func cfgToUI(c *config.Config) uiConfig {
 		PollIntervalSec:   c.Trading.PollIntervalSec,
 		OnExpire:          c.Trading.OnExpire,
 	}
-	return out
 }
 
-func toF(d decimal.Decimal) float64 { return d.InexactFloat64() }
+func (s *Server) handleConfigGet(w http.ResponseWriter, r *http.Request) {
+	p, err := s.profile(r)
+	if err != nil {
+		writeNotFound(w, err)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"config": cfgToUI(p.cfg)})
+}
 
 type setConfigRequest struct {
-	Config uiConfig `json:"config"`
+	Profile string   `json:"profile"`
+	Config  uiConfig `json:"config"`
+}
+
+func profileFromUI(in uiConfig) config.Profile {
+	return config.Profile{
+		Server:   config.ServerConfig{BaseURL: in.BaseURL, Token: in.Token},
+		Strategy: in.Strategy,
+		Exchange: config.ExchangeConfig{
+			Name:       in.ExchangeName,
+			APIKey:     in.APIKey,
+			APISecret:  in.APISecret,
+			Passphrase: in.Passphrase,
+		},
+		Trading: config.TradingConfig{
+			Mode:                 in.Mode,
+			FixedNotionalUSDT:    fromF(in.FixedNotionalUSDT),
+			FixedQtyBase:         fromF(in.FixedQtyBase),
+			MaxTotalNotionalUSDT: fromF(in.MaxTotalNotional),
+			DryRun:               in.DryRun,
+			PollIntervalSec:      in.PollIntervalSec,
+			OnExpire:             in.OnExpire,
+		},
+	}
 }
 
 func (s *Server) handleConfigSet(w http.ResponseWriter, r *http.Request) {
@@ -264,107 +375,169 @@ func (s *Server) handleConfigSet(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	name := strings.TrimSpace(req.Profile)
+	if !config.ValidProfileName(name) {
+		writeErr(w, errors.New("profile name must be lowercase letters, digits, - or _ (1-32 chars)"))
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	merged := config.Config{
-		Server:   config.ServerConfig{BaseURL: req.Config.BaseURL, Token: req.Config.Token},
-		Strategy: req.Config.Strategy,
-		Exchange: config.ExchangeConfig{
-			Name: req.Config.ExchangeName, APIKey: req.Config.APIKey,
-			APISecret: req.Config.APISecret, Passphrase: req.Config.Passphrase,
-		},
-		Trading: config.TradingConfig{
-			Mode: req.Config.Mode, OnExpire: req.Config.OnExpire,
-			DryRun: req.Config.DryRun, PollIntervalSec: req.Config.PollIntervalSec,
-		},
-	}
-	merged.Trading.FixedNotionalUSDT = fromF(req.Config.FixedNotionalUSDT)
-	merged.Trading.FixedQtyBase = fromF(req.Config.FixedQtyBase)
-	merged.Trading.MaxTotalNotionalUSDT = fromF(req.Config.MaxTotalNotional)
-
-	if old, err := config.Load(s.cfgPath); err == nil {
+	merged := profileFromUI(req.Config)
+	if old := s.tok[name]; old != nil && old.cfg != nil {
 		if merged.Server.Token == maskedSecret {
-			merged.Server.Token = old.Server.Token
+			merged.Server.Token = old.cfg.Server.Token
 		}
 		if merged.Exchange.APIKey == maskedSecret {
-			merged.Exchange.APIKey = old.Exchange.APIKey
+			merged.Exchange.APIKey = old.cfg.Exchange.APIKey
 		}
 		if merged.Exchange.APISecret == maskedSecret {
-			merged.Exchange.APISecret = old.Exchange.APISecret
+			merged.Exchange.APISecret = old.cfg.Exchange.APISecret
 		}
 		if merged.Exchange.Passphrase == maskedSecret {
-			merged.Exchange.Passphrase = old.Exchange.Passphrase
+			merged.Exchange.Passphrase = old.cfg.Exchange.Passphrase
 		}
 	}
-	if err := config.Save(s.cfgPath, &merged); err != nil {
+	if err := merged.Validate(); err != nil {
+		writeErr(w, fmt.Errorf("profile %q: %w", name, err))
+		return
+	}
+
+	cfg, err := config.Load(s.cfgPath)
+	if err != nil {
+		if !errors.Is(err, config.ErrNotExist) {
+			writeErr(w, err)
+			return
+		}
+		cfg = &config.Config{Profiles: map[string]*config.Profile{}}
+	}
+	cfg.Profiles[name] = &merged
+	if cfg.DefaultProfile == "" {
+		cfg.DefaultProfile = name
+	}
+	if err := config.Save(s.cfgPath, cfg); err != nil {
 		writeErr(w, err)
 		return
 	}
-	if s.rt != nil {
-		s.rt.Stop()
-		s.rt.Close()
-		s.rt = nil
+	if p := s.tok[name]; p != nil {
+		if p.rt != nil {
+			p.rt.Stop()
+			p.rt.Close()
+		}
+		delete(s.tok, name)
 	}
-	rt, err := app.New(s.cfgPath, &merged, s.logs)
+	ring := app.NewLogRing(500)
+	pr := &profileRuntime{name: name, cfg: &merged, ring: ring, valid: true}
+	rt, err := app.New(s.cfgPath, name, &merged, ring)
 	if err != nil {
+		pr.valid = false
+		s.tok[name] = pr
 		writeErr(w, fmt.Errorf("saved, but the runtime could not start: %w", err))
 		return
 	}
-	s.rt = rt
-	slog.Info("configuration saved and runtime rebuilt", "strategy", merged.Strategy, "exchange", merged.Exchange.Name, "dry_run", merged.Trading.DryRun)
+	pr.rt = rt
+	s.tok[name] = pr
+	slog.Info("profile saved", "profile", name, "strategy", merged.Strategy, "exchange", merged.Exchange.Name, "dry_run", merged.Trading.DryRun)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-func fromF(f float64) decimal.Decimal { return decimal.NewFromFloat(f) }
+type deleteProfileRequest struct {
+	Profile string `json:"profile"`
+}
+
+func (s *Server) handleProfileDelete(w http.ResponseWriter, r *http.Request) {
+	var req deleteProfileRequest
+	if err := readBody(r, &req); err != nil {
+		writeErr(w, err)
+		return
+	}
+	name := strings.TrimSpace(req.Profile)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.tok[name]
+	if !ok {
+		writeNotFound(w, fmt.Errorf("unknown profile %q", name))
+		return
+	}
+	if p.rt != nil && p.rt.Running() {
+		writeErr(w, errors.New("stop the trader before deleting this profile"))
+		return
+	}
+	cfg, err := config.Load(s.cfgPath)
+	if err == nil {
+		delete(cfg.Profiles, name)
+		if cfg.DefaultProfile == name {
+			cfg.DefaultProfile = cfg.Default()
+		}
+		if err := config.Save(s.cfgPath, cfg); err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
+	if p.rt != nil {
+		p.rt.Close()
+	}
+	delete(s.tok, name)
+	slog.Info("profile deleted", "profile", name, "state_dir_kept", true)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) runnable(w http.ResponseWriter, r *http.Request) (*profileRuntime, error) {
+	p, err := s.profile(r)
+	if err != nil {
+		writeNotFound(w, err)
+		return nil, err
+	}
+	if p.rt == nil {
+		writeErr(w, errors.New("this profile is not runnable; fix its configuration first"))
+		return nil, errors.New("not runnable")
+	}
+	return p, nil
+}
 
 func (s *Server) handleVerify(w http.ResponseWriter, r *http.Request) {
-	rt, err := s.runtime()
+	p, err := s.runnable(w, r)
 	if err != nil {
-		writeErr(w, err)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
-	res := rt.Verify(ctx)
+	res := p.rt.Verify(ctx)
 	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleRunStart(w http.ResponseWriter, r *http.Request) {
-	rt, err := s.runtime()
+	p, err := s.runnable(w, r)
 	if err != nil {
+		return
+	}
+	if err := p.rt.Start(); err != nil {
 		writeErr(w, err)
 		return
 	}
-	if err := rt.Start(); err != nil {
-		writeErr(w, err)
-		return
-	}
-	slog.Info("trader started", "strategy", rt.Config().Strategy, "dry_run", rt.Config().Trading.DryRun)
+	slog.Info("trader started", "profile", p.name, "strategy", p.rt.Config().Strategy, "dry_run", p.rt.Config().Trading.DryRun)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleRunStop(w http.ResponseWriter, r *http.Request) {
-	rt, err := s.runtime()
+	p, err := s.runnable(w, r)
 	if err != nil {
-		writeErr(w, err)
 		return
 	}
-	rt.Stop()
-	slog.Info("trader stopped")
+	p.rt.Stop()
+	slog.Info("trader stopped", "profile", p.name)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleRunOnce(w http.ResponseWriter, r *http.Request) {
-	rt, err := s.runtime()
+	p, err := s.runnable(w, r)
 	if err != nil {
-		writeErr(w, err)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
-	if err := rt.StepOnce(ctx); err != nil {
-		slog.Warn("single step failed", "err", err)
+	if err := p.rt.StepOnce(ctx); err != nil {
+		slog.Warn("single step failed", "profile", p.name, "err", err)
 		writeErr(w, err)
 		return
 	}
@@ -372,50 +545,67 @@ func (s *Server) handleRunOnce(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
-	rt, err := s.runtime()
+	p, err := s.profile(r)
 	if err != nil {
-		writeErr(w, err)
+		writeNotFound(w, err)
+		return
+	}
+	if p.rt == nil {
+		writeErr(w, errors.New("this profile is not runnable; fix its configuration first"))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	writeJSON(w, http.StatusOK, rt.Snapshot(ctx))
+	snap := p.rt.Snapshot(ctx)
+	s.mu.Lock()
+	names := make([]string, 0, len(s.tok))
+	for n := range s.tok {
+		names = append(names, n)
+	}
+	shared := s.sharedAccountNoLock(names)[p.name]
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, statusEnvelope{Snapshot: snap, Profile: p.name, SharedAccount: shared})
 }
 
 func (s *Server) handleFlatten(w http.ResponseWriter, r *http.Request) {
-	rt, err := s.runtime()
+	p, err := s.runnable(w, r)
 	if err != nil {
-		writeErr(w, err)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
-	if err := rt.Flatten(ctx); err != nil {
-		slog.Error("flatten failed", "err", err)
+	if err := p.rt.Flatten(ctx); err != nil {
+		slog.Error("flatten failed", "profile", p.name, "err", err)
 		writeErr(w, err)
 		return
 	}
-	slog.Warn("emergency flatten executed from UI")
+	slog.Warn("emergency flatten executed from UI", "profile", p.name)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
-	since, err := strconv.Atoi(r.URL.Query().Get("since"))
-	if err != nil || since < 0 {
+	p, err := s.profile(r)
+	if err != nil {
+		writeNotFound(w, err)
+		return
+	}
+	since, perr := strconv.Atoi(r.URL.Query().Get("since"))
+	if perr != nil || since < 0 {
 		since = 0
 	}
-	lines, next := s.logs.Since(since)
+	lines, next := p.ring.Since(since)
 	writeJSON(w, http.StatusOK, map[string]any{"lines": lines, "next": next})
 }
 
 func (s *Server) handleQuit(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
-	rt := s.rt
-	s.mu.Unlock()
-	if rt != nil {
-		rt.Stop()
-		rt.Close()
+	for _, p := range s.tok {
+		if p.rt != nil {
+			p.rt.Stop()
+			p.rt.Close()
+		}
 	}
+	s.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	s.quitOne.Do(func() { close(s.quit) })
 }
@@ -431,4 +621,10 @@ func openBrowser(url string) {
 		cmd = exec.Command("xdg-open", url)
 	}
 	_ = cmd.Start()
+}
+
+type statusEnvelope struct {
+	app.Snapshot
+	Profile       string `json:"profile"`
+	SharedAccount bool   `json:"shared_account"`
 }
