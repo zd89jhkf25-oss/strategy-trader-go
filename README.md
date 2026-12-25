@@ -4,7 +4,7 @@
 
 English | [中文](README.zh.md)
 
-An open-source strategy-following trading client: after you subscribe to a strategy on the strategy data service, this program pulls the strategy signals automatically and executes them on your exchange account with a strict discipline — **reduce-only exits, 1x leverage (for 30m strategies), idempotent order IDs**. Your exchange API keys **stay on your own machine**; besides the strategy service and the exchange you configure, the program connects to no other server.
+An open-source strategy-following trading client: after you subscribe to a strategy on the strategy data service, this program pulls the strategy signals automatically and executes them on your exchange account with a strict discipline — **reduce-only exits, idempotent order IDs, and a hard 1x leverage cap for the 30-minute strategies**. For BTC Daily A / B (ETF-type) the order size comes from your configured notional budget or fixed quantity; the exchange-side leverage setting follows the signed strategy policy (5x), and your effective leverage is simply position notional ÷ account equity — **leverage never scales your positions automatically**. Your exchange API keys **stay on your own machine**; besides the strategy service and the exchange you configure, the program connects to no other server.
 
 [![ci](https://github.com/zd89jhkf25-oss/strategy-trader-go/actions/workflows/ci.yml/badge.svg)](https://github.com/zd89jhkf25-oss/strategy-trader-go/actions/workflows/ci.yml)
 
@@ -46,6 +46,8 @@ Historical backtests of the strategies — each starts with **1,000 USDT** (USDT
 | BTC single-coin | 2019-09 → 2026-12 | +117.8% | 11.3% | -63.2% | 0.39 | 535 |
 
 > ⚠️ **Risk disclosure**: the figures above are historical backtest results, not a promise of future returns. Crypto markets are extremely volatile and you may lose your entire capital. Only use funds you can afford to lose, and understand the strategy before following it.
+
+> **Leverage basis**: the table is replayed at **1x leverage** with compounding — i.e. the live behavior when your configured notional budget roughly equals your account equity. Effective leverage = position notional ÷ account equity: a larger configured budget scales volatility and drawdown proportionally. Order size is always the configured budget × target weight; the leverage setting never enlarges positions on its own.
 
 ![Strategy equity and drawdown curves — all six strategies, initial capital 1,000 USDT](docs/charts/overview.png)
 
@@ -96,7 +98,7 @@ Execution discipline (built in, nothing to configure):
 - Idempotent orders: after a timeout, restart or network blip the client reconciles and **never double-enters**;
 - Signal not updated for more than 2 bars → no new entries, warning shown (STALE protection);
 - Subscription expiry → no new entries immediately; after a 24-hour grace period positions are flattened with `reduceOnly` orders by default (can be set to `hold`);
-- Hard risk limits: 1x leverage for 30m strategies (daily strategies follow the leverage in the signed strategy policy — ETF strategies run 5x, the protocol rejects anything above 20x), optional total-notional cap, exchange minimum-quantity validation, auto-halt after repeated failures;
+- Hard risk limits: the exchange leverage setting follows the signed strategy policy (1x for 30m strategies, 5x for the daily ETF strategies; the protocol rejects anything above 20x), while **order size is always your configured notional budget / fixed quantity × target weight** — the leverage setting never scales positions automatically; optional total-notional cap, exchange minimum-quantity validation, auto-halt after 5 consecutive failures;
 - Single-instance lock: the same profile cannot be driven by two processes at once (a stale lock from a crash clears after 10 minutes).
 
 ## Getting started (two ways)
