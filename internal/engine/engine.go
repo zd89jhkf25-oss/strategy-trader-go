@@ -201,6 +201,20 @@ func (e *Engine) Step(ctx context.Context) error {
 		if state.ExpiresAt != nil && !now.Before(*state.ExpiresAt) {
 			return e.handleExpired(ctx, now)
 		}
+		// Version pinning: entries stay blocked on an unexplained strategy
+		// version change, but the expiry path above still runs so an expired
+		// subscription always flattens regardless.
+		if state.StrategyVersion != "" {
+			stored, gerr := e.st.GetStrategyVersion(e.cfg.StrategyID)
+			if gerr == nil {
+				if stored == "" {
+					_ = e.st.SetStrategyVersion(e.cfg.StrategyID, state.StrategyVersion)
+				} else if stored != state.StrategyVersion {
+					e.status = StateStale
+					return fmt.Errorf("strategy version changed %s -> %s; new entries blocked until you review the change and reset this profile's state", stored, state.StrategyVersion)
+				}
+			}
+		}
 		if now.After(state.BarCloseTime.Add(2 * time.Duration(state.IntervalMin) * time.Minute)) {
 			e.status = StateStale
 			e.Log.Warn("strategy state is stale; blocking new entries", "strategy", e.cfg.StrategyID, "bar_close", state.BarCloseTime)
