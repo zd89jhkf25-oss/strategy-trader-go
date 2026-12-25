@@ -21,6 +21,15 @@
 
 > 策略服务当前处于内测阶段，接口地址以官网公布为准。
 
+## 多策略同开
+
+一个程序同时跟随多个策略：每个策略是一个独立的**策略实例**（profile），各自持有自己的 token 与交易所密钥，状态与持仓完全隔离。
+
+- **界面操作**：点顶部"新增策略实例"，为每个订阅的策略填一份配置；顶部的实例切换器随时切换查看与控制；
+- **安全提醒**：强烈建议每个策略使用**专用交易所子账户**——多个实例共用同一个 API Key 会互相干扰持仓对账（界面会检测并告警）；
+- **配置文件**：`config.yaml` 中每个策略一个 `profiles` 块，详见 `config.example.yaml`；
+- **命令行**：所有子命令支持 `-profile <名称>` 指定实例，如 `strategy-trader test -profile btc`。
+
 ## 策略回测表现
 
 以下为策略历史回测（USDT 永续合约口径，**已计入 0.05%/边手续费、历史资金费率与 0.02%/边滑点**）：
@@ -90,14 +99,14 @@ go run .
 喜欢终端或跑在服务器上的用户：
 
 ```bash
-strategy-trader init                 # 生成 config.yaml 模板
-# 编辑 config.yaml 中的 ⚠️ 字段
-strategy-trader test                 # 连通性自检（token + 交易所密钥）
-strategy-trader run                  # 常驻跟随（写 strategy-trader.log）
-strategy-trader run &                # 或 systemd / launchd 托管
-strategy-trader status               # 当前信号 / 持仓 / 状态
-strategy-trader flatten --yes        # 紧急全平（reduceOnly）
-strategy-trader -headless            # 只起本地 UI 服务，不自动开浏览器
+strategy-trader init                       # 生成 config.yaml 模板（多 profile 结构）
+# 编辑 config.yaml 中的 ⚠️ 字段，或直接在 UI 里新增策略实例
+strategy-trader test -profile btc         # 连通性自检（token + 交易所密钥）
+strategy-trader run -profile btc          # 常驻跟随（写 strategy-trader.log）
+strategy-trader run -profile btc &        # 或 systemd / launchd 托管
+strategy-trader status -profile btc       # 当前信号 / 持仓 / 状态
+strategy-trader flatten -profile btc --yes  # 紧急全平（reduceOnly）
+strategy-trader -headless                 # 只起本地 UI 服务，不自动开浏览器
 ```
 
 ## 安全说明
@@ -111,7 +120,7 @@ strategy-trader -headless            # 只起本地 UI 服务，不自动开浏�
 ## 常见问题
 
 **token 从哪里来？**
-在官网订阅策略后，账号页点击"生成 token"，粘贴到本程序配置里。一个 token 绑定一个策略。
+在官网订阅策略后，账号页点击"生成 token"，粘贴到本程序配置里。一个 token 绑定一个策略；订阅多个策略就生成多个 token，每个策略实例填各自的 token。
 
 **断网 / 重启 / 程序崩溃会怎样？**
 下单使用确定性幂等 ID：恢复后先查询再执行，与交易所实际持仓对账，不会重复开仓；漏掉的信号会在下一个周期补齐。
@@ -123,7 +132,7 @@ strategy-trader -headless            # 只起本地 UI 服务，不自动开浏�
 策略回测已计入 0.05%/边手续费、历史资金费率与 0.02%/边滑点；实际成本以你的交易所费率为准（有 VIP 费率或返佣则更低）。
 
 **能同时跑多个策略吗？**
-可以——每个策略使用独立的目录与配置（复制整个目录或用 `-config` 指定不同配置文件），并建议每个策略绑定独立的交易所子账户。
+可以——在界面里点"新增策略实例"，每个策略一个 profile（各自的 token 与密钥），状态与持仓完全隔离；命令行用 `-profile <名称>` 选择实例。建议每个策略绑定独立的交易所子账户。
 
 **支持现货吗？**
 当前版本面向 USDT 本位永续合约；BTC 日频现货策略支持即将推出。
