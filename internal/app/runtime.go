@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -33,6 +35,85 @@ type Runtime struct {
 
 	stateDir string
 	logs     *LogRing
+
+	lockPath  string
+	lockHeld  bool
+	touchStop chan struct{}
+}
+
+// lockStaleAfter bounds how long a crashed process's lockfile can block a
+// profile. Live holders refresh the mtime every 30s while running.
+var lockStaleAfter = 10 * time.Minute
+
+func (r *Runtime) lockFile() string {
+	if r.lockPath == "" {
+		r.lockPath = filepath.Join(r.stateDir, "trader.lock")
+	}
+	return r.lockPath
+}
+
+// acquireLock takes an exclusive O_EXCL lockfile in the profile state dir so
+// two processes cannot drive the same profile's state and order journal. A
+// lock older than lockStaleAfter is treated as a crashed holder and removed.
+func (r *Runtime) acquireLock() error {
+	if r.lockHeld {
+		return nil
+	}
+	path := r.lockFile()
+	for attempt := 0; attempt < 2; attempt++ {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			_, _ = fmt.Fprintf(f, "%d\n", os.Getpid())
+			_ = f.Close()
+			r.lockHeld = true
+			return nil
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		info, ierr := os.Stat(path)
+		if ierr != nil {
+			return ierr
+		}
+		if time.Since(info.ModTime()) > lockStaleAfter {
+			_ = os.Remove(path)
+			continue
+		}
+		return fmt.Errorf("profile %q is already running in another process; if that is wrong, remove %s after confirming no trader is active", r.profile, path)
+	}
+	return fmt.Errorf("could not acquire lock %s", path)
+}
+
+func (r *Runtime) releaseLock() {
+	if !r.lockHeld {
+		return
+	}
+	if r.touchStop != nil {
+		close(r.touchStop)
+		r.touchStop = nil
+	}
+	_ = os.Remove(r.lockFile())
+	r.lockHeld = false
+}
+
+// touchLock keeps the lockfile mtime fresh while the engine loop runs so a
+// healthy long-running process is never treated as crashed.
+func (r *Runtime) touchLock() {
+	r.touchStop = make(chan struct{})
+	path := r.lockFile()
+	go func() {
+		t := time.NewTicker(30 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-r.touchStop:
+				return
+			case <-t.C:
+				now := time.Now()
+				_ = os.Chtimes(path, now, now)
+			}
+		}
+	}()
 }
 
 // New builds one profile's runtime. State lives in
@@ -151,22 +232,40 @@ func (r *Runtime) LastError() string {
 	return r.lastErr
 }
 
-// Start launches the engine polling loop in the background.
+// Start launches the engine polling loop in the background. It acquires the
+// profile lock and calibrates the exchange clock (Binance) first.
 func (r *Runtime) Start() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.running {
 		return errors.New("already running")
 	}
+	if err := r.acquireLock(); err != nil {
+		return err
+	}
+	r.syncTimeLocked()
 	ctx, cancel := context.WithCancel(context.Background())
 	r.cancel = cancel
 	r.running = true
 	r.lastErr = ""
+	r.touchLock()
 	go r.eng.Run(ctx)
 	return nil
 }
 
-// Stop cancels the polling loop.
+// syncTimeLocked best-effort calibrates Binance signed-request timestamps;
+// exchanges without a SyncTime implementation are skipped.
+func (r *Runtime) syncTimeLocked() {
+	if fs, ok := r.ex.(exchange.FundingExchange); ok {
+		cctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if _, err := fs.SyncTime(cctx); err != nil {
+			slog.Warn("exchange clock sync failed; signed requests rely on the local clock", "err", err)
+		}
+	}
+}
+
+// Stop cancels the polling loop and releases the profile lock.
 func (r *Runtime) Stop() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -175,10 +274,18 @@ func (r *Runtime) Stop() {
 		r.cancel = nil
 	}
 	r.running = false
+	r.releaseLock()
 }
 
-// StepOnce runs one poll-and-execute cycle.
+// StepOnce runs one poll-and-execute cycle under the profile lock.
 func (r *Runtime) StepOnce(ctx context.Context) error {
+	r.mu.Lock()
+	if err := r.acquireLock(); err != nil {
+		r.mu.Unlock()
+		return err
+	}
+	r.mu.Unlock()
+	defer r.releaseLock()
 	err := r.eng.Step(ctx)
 	r.setStepErr(err)
 	return err
@@ -194,8 +301,16 @@ func (r *Runtime) setStepErr(err error) {
 	}
 }
 
-// Flatten is the emergency reduce-only flatten.
+// Flatten is the emergency reduce-only flatten. It takes the profile lock so
+// a manual flatten cannot race another process driving the same profile.
 func (r *Runtime) Flatten(ctx context.Context) error {
+	r.mu.Lock()
+	if err := r.acquireLock(); err != nil {
+		r.mu.Unlock()
+		return err
+	}
+	r.mu.Unlock()
+	defer r.releaseLock()
 	return r.eng.Flatten(ctx)
 }
 
