@@ -34,7 +34,7 @@ One program can follow multiple strategies at once: every strategy is its own **
 
 ## Backtest performance
 
-Historical backtests of the strategies (USDT-margined perpetuals, **including 0.05%/side fees, historical funding rates and 0.02%/side slippage**):
+Historical backtests of the strategies — each starts with **1,000 USDT** (USDT-margined perpetuals, **including 0.05%/side fees, historical funding rates and 0.02%/side slippage**):
 
 | Strategy | Period | Total return | Annualized | Max drawdown | Sharpe | Trades |
 |---|---|---:|---:|---:|---:|---:|
@@ -46,6 +46,33 @@ Historical backtests of the strategies (USDT-margined perpetuals, **including 0.
 | BTC single-coin | 2019-09 → 2026-12 | +117.8% | 11.3% | -63.2% | 0.39 | 535 |
 
 > ⚠️ **Risk disclosure**: the figures above are historical backtest results, not a promise of future returns. Crypto markets are extremely volatile and you may lose your entire capital. Only use funds you can afford to lose, and understand the strategy before following it.
+
+![Strategy equity and drawdown curves — all six strategies, initial capital 1,000 USDT](docs/charts/overview.png)
+
+*Equity curves (log scale, start = 100) and drawdown strips for all six strategies — initial capital 1,000 USDT each, final capital on every panel.*
+
+<details>
+<summary>Full-size chart per strategy</summary>
+
+**Multi-coin Portfolio**
+![Multi-coin Portfolio equity and drawdown](docs/charts/axiom_t1.png)
+
+**SOL single-coin**
+![SOL single-coin equity and drawdown](docs/charts/axiom_sol.png)
+
+**BTC Daily B**
+![BTC Daily B equity and drawdown](docs/charts/btc_etf_simple.png)
+
+**ETH single-coin**
+![ETH single-coin equity and drawdown](docs/charts/axiom_eth.png)
+
+**BTC Daily A**
+![BTC Daily A equity and drawdown](docs/charts/btc_etf.png)
+
+**BTC single-coin**
+![BTC single-coin equity and drawdown](docs/charts/axiom_btc.png)
+
+</details>
 
 ## Support matrix
 
