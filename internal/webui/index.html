@@ -173,6 +173,15 @@
     white-space: nowrap;
   }
 
+  .profile-sel {
+    width: 180px;
+    max-width: 180px;
+    min-width: 0;
+    flex: none;
+    padding: 6px 10px;
+    font-size: 13px;
+  }
+
   /* ============================= status dots ============================= */
   .dot {
     width: 9px;
@@ -273,6 +282,12 @@
     color: var(--orange);
     background: var(--orange-dim);
     border-color: rgba(251, 146, 60, 0.35);
+  }
+
+  .banner-yellow {
+    color: var(--yellow);
+    background: rgba(250, 204, 21, 0.1);
+    border-color: rgba(250, 204, 21, 0.3);
   }
 
   /* ============================= cards ============================= */
@@ -671,6 +686,11 @@
     line-height: 1.7;
   }
 
+  .field-err {
+    font-size: 12px;
+    color: var(--red);
+  }
+
   /* ============================= verify result ============================= */
   .verify-summary {
     font-size: 13px;
@@ -942,6 +962,10 @@
       display: none;
     }
 
+    .profile-sel {
+      max-width: 140px;
+    }
+
     .stat-value {
       font-size: 14px;
     }
@@ -983,6 +1007,8 @@
       <span class="brand-mark"></span>
       <span class="brand-text" data-i18n="app.title">策略交易客户端</span>
     </div>
+    <select id="profileSel" class="profile-sel hidden" title="策略实例"></select>
+    <button id="addProfileBtn" class="btn btn-ghost btn-sm hidden" type="button" data-i18n="btn.add_profile">新增策略实例</button>
     <nav>
       <button class="tab" data-view="run" type="button" data-i18n="nav.run">运行</button>
       <button class="tab" data-view="setup" type="button" data-i18n="nav.setup">设置</button>
@@ -1004,6 +1030,7 @@
     <!-- ============================= run view ============================= -->
     <section id="view-run" class="view">
       <div id="lastErrorBanner" class="banner banner-err hidden"></div>
+      <div id="sharedBanner" class="banner banner-yellow hidden" data-i18n="run.shared_account">多个策略实例使用了同一交易所 API Key。强烈建议每个策略使用专用子账户，否则持仓对账会互相冲突。</div>
 
       <div class="cards">
         <div class="card stat">
@@ -1110,6 +1137,12 @@
         <h3 data-i18n="setup.server">服务设置</h3>
         <div class="form-grid">
           <div class="field span-2">
+            <label for="f_profile" data-i18n="f.profile">实例名称</label>
+            <input id="f_profile" type="text" autocomplete="off" spellcheck="false"
+              placeholder="btc" data-i18n-ph="ph.profile">
+            <div id="profileErr" class="field-err hidden"></div>
+          </div>
+          <div class="field span-2">
             <label for="f_base_url" data-i18n="f.base_url">服务地址</label>
             <input id="f_base_url" type="text" autocomplete="off" spellcheck="false"
               placeholder="https://strategy-api.example.com" data-i18n-ph="ph.base_url">
@@ -1194,6 +1227,7 @@
         <button id="saveBtn" class="btn btn-primary" type="button" data-i18n="btn.save">保存配置</button>
         <button id="verifyBtn" class="btn btn-ghost" type="button" data-i18n="btn.verify">验证连接</button>
         <button id="goRunBtn" class="btn btn-success" type="button" data-i18n="btn.gorun">前往运行 →</button>
+        <button id="delProfileBtn" class="btn btn-danger btn-sm hidden" type="button" data-i18n="btn.del_profile">删除此实例</button>
       </div>
 
       <p class="hint" data-i18n="hint.mask">提示：密钥类字段显示为 ******** 表示已保存。提交时保持不变即沿用已存值；清空该字段则删除已存值。</p>
@@ -1313,6 +1347,15 @@
       'btn.flatten': '紧急全平',
       'confirm.flatten': '确认对所有持仓下 reduceOnly 平仓单？',
       'confirm.quit': '确认退出程序？本地服务将停止运行。',
+      'profile.title': '策略实例',
+      'f.profile': '实例名称',
+      'ph.profile': 'btc',
+      'btn.add_profile': '新增策略实例',
+      'btn.del_profile': '删除此实例',
+      'confirm.del_profile': '确认删除此策略实例？本地状态将保留在 data 目录。',
+      'run.shared_account': '多个策略实例使用了同一交易所 API Key。强烈建议每个策略使用专用子账户，否则持仓对账会互相冲突。',
+      'err.profile_name': '实例名称仅限小写字母、数字、- 和 _，长度 1–32',
+      'toast.deleted': '实例已删除',
       'setup.server': '服务设置',
       'setup.exchange': '交易所',
       'setup.trading': '交易设置',
@@ -1420,6 +1463,15 @@
       'btn.flatten': 'Emergency flatten',
       'confirm.flatten': 'Place reduceOnly close orders for ALL positions?',
       'confirm.quit': 'Quit the app? The local service will stop.',
+      'profile.title': 'Strategy profile',
+      'f.profile': 'Profile name',
+      'ph.profile': 'btc',
+      'btn.add_profile': 'Add strategy instance',
+      'btn.del_profile': 'Delete this instance',
+      'confirm.del_profile': 'Delete this strategy instance? Its local state will remain in the data directory.',
+      'run.shared_account': 'Multiple profiles share the same exchange API key. Use a dedicated sub-account per strategy — otherwise position reconciliation conflicts.',
+      'err.profile_name': 'Profile name: lowercase letters, digits, - and _ only, 1–32 chars',
+      'toast.deleted': 'Instance deleted',
       'setup.server': 'Service',
       'setup.exchange': 'Exchange',
       'setup.trading': 'Trading',
@@ -1520,6 +1572,9 @@
   let statusInflight = false;
   let logsInflight = false;
   let modalResolve = null;
+  let profiles = [];
+  let curProfile = null;
+  let wizardEdit = false;
   const lastToastBySrc = {};
 
   /* ============================== helpers ============================== */
@@ -1593,6 +1648,13 @@
 
   function emptyRow(cols, msg) {
     return '<tr class="empty-row"><td colspan="' + cols + '">' + esc(msg) + '</td></tr>';
+  }
+
+  const PROFILE_RE = /^[a-z0-9_-]{1,32}$/;
+
+  function pqs(path) {
+    if (!curProfile) return path;
+    return path + (path.indexOf('?') >= 0 ? '&' : '?') + 'profile=' + encodeURIComponent(curProfile);
   }
 
   /* ============================== api ============================== */
@@ -1689,6 +1751,9 @@
       el.setAttribute('placeholder', t(el.getAttribute('data-i18n-ph')));
     });
     $('langBtn').textContent = lang === 'zh' ? 'EN' : '中文';
+    $('profileSel').title = t('profile.title');
+    const perr = $('profileErr');
+    if (!perr.classList.contains('hidden')) perr.textContent = t('err.profile_name');
     renderAll();
   }
 
@@ -1725,6 +1790,7 @@
       $('eqVal').textContent = '—';
       $('modeBadges').textContent = '';
       $('lastErrorBanner').classList.add('hidden');
+      $('sharedBanner').classList.add('hidden');
       $('startBtn').disabled = false;
       return;
     }
@@ -1767,6 +1833,8 @@
     } else {
       errBanner.classList.add('hidden');
     }
+
+    $('sharedBanner').classList.toggle('hidden', s.shared_account !== true);
 
     $('startBtn').disabled = !!s.running;
   }
@@ -1900,12 +1968,19 @@
     if (dead || logsInflight || !TOKEN || currentView !== 'run') return;
     logsInflight = true;
     try {
-      const d = await fetchJSON('/api/logs?since=' + logNext);
+      const d = await fetchJSON('/api/logs?since=' + logNext +
+        (curProfile ? '&profile=' + encodeURIComponent(curProfile) : ''));
       delete lastToastBySrc.logs;
       if (d && Array.isArray(d.lines) && d.lines.length) appendLogs(d.lines);
       if (d && typeof d.next === 'number') logNext = d.next;
     } catch (e) {
-      if (!e.network) toastOnce('logs', e.message, 'error');
+      if (e.network) return;
+      if (e.status === 400 || e.status === 404) {
+        setSetupNeeded(true);
+        if (currentView === 'run') switchView('setup');
+      } else {
+        toastOnce('logs', e.message, 'error');
+      }
     } finally {
       logsInflight = false;
     }
@@ -1916,7 +1991,7 @@
     if (dead || statusInflight || !TOKEN) return;
     statusInflight = true;
     try {
-      const d = await fetchJSON('/api/status');
+      const d = await fetchJSON(pqs('/api/status'));
       setSetupNeeded(false);
       delete lastToastBySrc.status;
       lastStatus = d;
@@ -1924,7 +1999,7 @@
       renderTables(d);
     } catch (e) {
       if (e.network) return;
-      if (e.status === 400) {
+      if (e.status === 400 || e.status === 404) {
         setSetupNeeded(true);
         if (currentView === 'run') switchView('setup');
       } else {
@@ -1933,6 +2008,77 @@
     } finally {
       statusInflight = false;
     }
+  }
+
+  /* ============================== profiles ============================== */
+  function hideProfileErr() {
+    $('profileErr').classList.add('hidden');
+  }
+
+  function showProfileErr(msg) {
+    const el = $('profileErr');
+    el.textContent = msg;
+    el.classList.remove('hidden');
+  }
+
+  function syncWizard() {
+    $('f_profile').readOnly = wizardEdit;
+    $('delProfileBtn').classList.toggle('hidden', !wizardEdit);
+  }
+
+  async function loadProfiles() {
+    let d = null;
+    try {
+      d = await fetchJSON('/api/profiles');
+    } catch (e) {
+      if (e.network) return profiles.length > 0;
+      d = null;
+    }
+    const list = d && Array.isArray(d.profiles) ? d.profiles : [];
+    profiles = list;
+    const sel = $('profileSel');
+    if (!list.length) {
+      sel.classList.add('hidden');
+      $('addProfileBtn').classList.add('hidden');
+      curProfile = null;
+      return false;
+    }
+    sel.classList.remove('hidden');
+    $('addProfileBtn').classList.remove('hidden');
+    sel.innerHTML = list.map((p) =>
+      '<option value="' + esc(p && p.name) + '">' + esc(p && p.name) + '</option>'
+    ).join('');
+    let want = null;
+    try {
+      const saved = localStorage.getItem('stg_profile');
+      if (saved && list.some((p) => p.name === saved)) want = saved;
+    } catch (e) { /* localStorage unavailable */ }
+    if (!want && d && d.default && list.some((p) => p.name === d.default)) want = d.default;
+    if (!want) want = list[0].name;
+    if (want !== curProfile) {
+      curProfile = want;
+      logNext = 0;
+      $('logsBox').textContent = '';
+      try { localStorage.setItem('stg_profile', curProfile); } catch (e) { /* ignore */ }
+    }
+    sel.value = curProfile;
+    return true;
+  }
+
+  async function switchProfile(name) {
+    if (!name || name === curProfile) return;
+    curProfile = name;
+    try { localStorage.setItem('stg_profile', name); } catch (e) { /* ignore */ }
+    logNext = 0;
+    $('logsBox').textContent = '';
+    lastStatus = null;
+    lastVerify = null;
+    renderStatus(null);
+    renderTables(null);
+    renderVerify(null);
+    await loadConfig();
+    pollStatus();
+    if (currentView === 'run') pollLogs();
   }
 
   /* ============================== setup form ============================== */
@@ -1969,15 +2115,21 @@
   }
 
   async function loadConfig() {
+    let ok = false;
     try {
-      const d = await fetchJSON('/api/config');
+      const d = await fetchJSON(pqs('/api/config'));
       configOk = !!(d && d.config);
       fillForm(d ? d.config : null);
+      ok = configOk;
     } catch (e) {
       if (e.network) return;
       configOk = false;
       fillForm(null);
     }
+    wizardEdit = ok && !!curProfile;
+    $('f_profile').value = wizardEdit ? curProfile : '';
+    syncWizard();
+    hideProfileErr();
   }
 
   function showCfgError(msg) {
@@ -1988,8 +2140,15 @@
 
   async function saveConfig() {
     $('cfgError').classList.add('hidden');
+    hideProfileErr();
+    const name = $('f_profile').value.trim();
+    if (!PROFILE_RE.test(name)) {
+      showProfileErr(t('err.profile_name'));
+      return;
+    }
     const fnRaw = $('f_fixed_notional').value;
     const body = {
+      profile: name,
       config: {
         base_url: $('f_base_url').value.trim(),
         token: $('f_token').value,
@@ -2005,11 +2164,21 @@
         on_expire: $('f_on_expire').value
       }
     };
+    const isNew = !profiles.some((p) => p.name === name);
     try {
       await fetchJSON('/api/config', { method: 'POST', body: JSON.stringify(body) });
       toast(t('toast.saved'), 'success');
       configOk = true;
-      await loadConfig();
+      if (isNew) {
+        try { localStorage.setItem('stg_profile', name); } catch (e) { /* ignore */ }
+        curProfile = name;
+      }
+      await loadProfiles();
+      if (isNew) {
+        switchView('run');
+      } else {
+        await loadConfig();
+      }
       pollStatus();
     } catch (e) {
       if (e.network) return;
@@ -2071,14 +2240,65 @@
       location.reload();
     });
 
-    $('startBtn').addEventListener('click', () => runAction('/api/run/start', 'toast.started'));
-    $('stopBtn').addEventListener('click', () => runAction('/api/run/stop', 'toast.stopped'));
-    $('onceBtn').addEventListener('click', () => runAction('/api/run/once', 'toast.once_ok'));
+    $('startBtn').addEventListener('click', () => runAction(pqs('/api/run/start'), 'toast.started'));
+    $('stopBtn').addEventListener('click', () => runAction(pqs('/api/run/stop'), 'toast.stopped'));
+    $('onceBtn').addEventListener('click', () => runAction(pqs('/api/run/once'), 'toast.once_ok'));
 
     $('flattenBtn').addEventListener('click', async () => {
       if (!(await confirmDialog(t('confirm.flatten')))) return;
-      runAction('/api/flatten', 'toast.flatten_ok');
+      runAction(pqs('/api/flatten'), 'toast.flatten_ok');
     });
+
+    $('profileSel').addEventListener('change', () => switchProfile($('profileSel').value));
+
+    $('addProfileBtn').addEventListener('click', () => {
+      wizardEdit = false;
+      syncWizard();
+      fillForm(null);
+      $('f_profile').value = '';
+      hideProfileErr();
+      $('cfgError').classList.add('hidden');
+      lastVerify = null;
+      renderVerify(null);
+      switchView('setup');
+    });
+
+    $('delProfileBtn').addEventListener('click', async () => {
+      const name = $('f_profile').value.trim();
+      if (!name) return;
+      if (!(await confirmDialog(t('confirm.del_profile')))) return;
+      try {
+        await fetchJSON('/api/profile/delete', {
+          method: 'POST',
+          body: JSON.stringify({ profile: name })
+        });
+      } catch (e) {
+        if (!e.network) showCfgError(e.message);
+        return;
+      }
+      toast(t('toast.deleted'), 'success');
+      try { localStorage.removeItem('stg_profile'); } catch (e) { /* ignore */ }
+      curProfile = null;
+      logNext = 0;
+      $('logsBox').textContent = '';
+      lastStatus = null;
+      lastVerify = null;
+      renderVerify(null);
+      const has = await loadProfiles();
+      if (has) {
+        await loadConfig();
+        switchView('run');
+      } else {
+        wizardEdit = false;
+        fillForm(null);
+        $('f_profile').value = '';
+        syncWizard();
+        setSetupNeeded(false);
+        switchView('setup');
+      }
+    });
+
+    $('f_profile').addEventListener('input', hideProfileErr);
 
     $('saveBtn').addEventListener('click', saveConfig);
     $('verifyBtn').addEventListener('click', doVerify);
@@ -2111,8 +2331,9 @@
       return;
     }
 
+    const has = await loadProfiles();
     await loadConfig();
-    switchView(configOk ? 'run' : 'setup');
+    switchView(has ? 'run' : 'setup');
 
     statusTimer = setInterval(pollStatus, 5000);
     logTimer = setInterval(pollLogs, 2000);
