@@ -1,24 +1,39 @@
 # strategy-trader-go configuration
-# Replace every ⚠️ field, then run: strategy-trader test
+# One file, N profiles: each profile = one strategy instance with its own
+# token and exchange credentials. Replace every ⚠️ field, then run:
+#   strategy-trader test -profile btc
 
-server:
-  base_url: "https://strategy-api.example.com"   # ⚠️ the address published by the strategy service
-  token: "axp_<paste-token-here>"                # ⚠️ generate on your account page after subscribing
+default_profile: "btc"
 
-strategy: "axiom_btc"                            # ⚠️ the strategy ID you subscribed to
+profiles:
+  btc:
+    server:
+      base_url: "https://strategy-api.example.com"   # ⚠️ the address published by the strategy service
+      token: "axp_<paste-token-here>"                # ⚠️ generate on your account page after subscribing
+    strategy: "axiom_btc"
+    exchange:
+      name: "binance"        # binance / okx / gate
+      api_key: "..."         # ⚠️ exchange API key — trade permission only, withdrawals disabled
+      api_secret: "..."
+      passphrase: ""         # OKX only
+    trading:
+      mode: "equity_weight"          # equity_weight (default) | fixed_notional
+      fixed_notional_usdt: 0         # only for fixed_notional mode
+      fixed_qty_base: 0              # only for daily fixed-quantity strategies
+      max_total_notional_usdt: 0     # optional hard cap on total exposure (0 = off)
+      max_leverage: 1
+      dry_run: true                  # strongly recommended for your first run
+      poll_interval_sec: 60
+      on_expire: "flatten"           # flatten | hold after the subscription grace period
 
-exchange:
-  name: "binance"        # binance / okx / gate
-  api_key: "..."         # ⚠️ exchange API key — trade permission only, withdrawals disabled
-  api_secret: "..."
-  passphrase: ""         # OKX only
-
-trading:
-  mode: "equity_weight"          # equity_weight (default) | fixed_notional
-  fixed_notional_usdt: 0         # only for fixed_notional mode
-  fixed_qty_base: 0              # only for daily fixed-quantity strategies
-  max_total_notional_usdt: 0     # optional hard cap on total exposure (0 = off)
-  max_leverage: 1
-  dry_run: true                  # strongly recommended for your first run
-  poll_interval_sec: 60
-  on_expire: "flatten"           # flatten | hold after the subscription grace period
+  # Add more strategies by copying the block above with a new profile name
+  # and that strategy's token. Use a dedicated exchange sub-account per
+  # strategy — profiles sharing one API key will conflict on position
+  # reconciliation.
+  # portfolio:
+  #   server:
+  #     base_url: "https://strategy-api.example.com"
+  #     token: "axp_<paste-token-here>"
+  #   strategy: "axiom_t1"
+  #   exchange: { name: "binance", api_key: "...", api_secret: "..." }
+  #   trading: { dry_run: true }
