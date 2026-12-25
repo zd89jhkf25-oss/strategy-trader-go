@@ -325,7 +325,6 @@ func (o *okxAdapter) Balance(ctx context.Context) (decimal.Decimal, error) {
 		return decimal.Zero, err
 	}
 	var rows []struct {
-		TotalEq flexStr `json:"totalEq"`
 		Details []struct {
 			Ccy string  `json:"ccy"`
 			Eq  flexStr `json:"eq"`
@@ -337,15 +336,14 @@ func (o *okxAdapter) Balance(ctx context.Context) (decimal.Decimal, error) {
 	if len(rows) == 0 {
 		return decimal.Zero, nil
 	}
+	// Sizing depends on the USDT equity of this futures account specifically,
+	// so a missing row is an error instead of a cross-asset totalEq fallback.
 	for _, d := range rows[0].Details {
 		if strings.EqualFold(d.Ccy, "USDT") && strings.TrimSpace(string(d.Eq)) != "" {
 			return dec(string(d.Eq)), nil
 		}
 	}
-	if strings.TrimSpace(string(rows[0].TotalEq)) != "" {
-		return dec(string(rows[0].TotalEq)), nil
-	}
-	return decimal.Zero, nil
+	return decimal.Zero, fmt.Errorf("okx account has no USDT equity row; deposit USDT or check the account mode")
 }
 
 func (o *okxAdapter) Positions(ctx context.Context) ([]Position, error) {
