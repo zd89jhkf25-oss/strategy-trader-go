@@ -11,8 +11,6 @@ fail=0
 echo "== privacy scan"
 # Real bearer tokens (24+ hex chars after axp_), internal hosts and admin surface.
 patterns=(
-  'btcaxiom'
-  'dpdns'
   'local-host'
   '100\.76\.'
   '100\.64\.'

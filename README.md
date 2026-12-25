@@ -15,13 +15,13 @@ An open-source strategy-following trading client: after you subscribe to a strat
 ## Three-step quick start
 
 1. **Download and run**: grab the build for your platform from [Releases](https://github.com/zd89jhkf25-oss/strategy-trader-go/releases) and run it — the browser opens the local control page automatically (no command line needed).
-2. **Fill in 3 things**: the strategy service address (provided by the official site after subscribing), your strategy token (generate it on your account page), and your exchange API key (recommend a dedicated sub-account with trading permission only).
+2. **Fill in 3 things**: the strategy service address `https://api.btcaxiom.dpdns.org/`, your strategy token (generate it on your account page once the service opens), and your exchange API key (recommend a dedicated sub-account with trading permission only).
 
    ![Setup wizard](docs/screenshots/setup.png)
 
 3. **Dry-run first, then go live**: `dry_run` is enabled by default (log only, no real orders). Click "Verify connection" until all checks pass, then switch dry-run off and start following.
 
-> The strategy service is in closed beta; use the service address published by the official site.
+> The strategy service address is **https://api.btcaxiom.dpdns.org/** — the service officially launches on **February 1, 2027**; subscriptions are not available before that date.
 
 ## Running multiple strategies
 
