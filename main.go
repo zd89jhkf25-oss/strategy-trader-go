@@ -129,7 +129,7 @@ func runGUI(cfgPath string, headless bool) error {
 	if headless {
 		fmt.Println(srv.URL())
 	}
-	slog.Info("strategy-trader UI ready", "version", version, "url", srv.URL())
+	slog.Info("strategy-trader UI ready", "version", version, "url", srv.RedactedURL())
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
@@ -210,6 +210,9 @@ func dryRunNote(p *config.Profile) string {
 }
 
 func cmdRun(cf *cmdFlags) error {
+	if err := cf.parse(); err != nil {
+		return err
+	}
 	app.SetupLogging(app.NewLogRing(100), logPathFor(cf.path()))
 	cfg, err := loadRequired(cf.path())
 	if err != nil {
