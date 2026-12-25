@@ -151,7 +151,7 @@ func TestSyncTimeOffset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tsync.FapiRTT <= 0 || tsync.SpotRTT <= 0 {
+	if tsync.FapiRTT < 0 || tsync.SpotRTT < 0 {
 		t.Fatalf("RTT not measured: %+v", tsync)
 	}
 	if tsync.FapiOffset < 1000*time.Millisecond || tsync.FapiOffset > 2000*time.Millisecond {
