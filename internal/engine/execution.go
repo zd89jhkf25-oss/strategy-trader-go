@@ -71,6 +71,21 @@ func parseDec(s string) decimal.Decimal {
 	return d
 }
 
+// fillAccepted reports whether an order that is not FILLED still carried a
+// usable execution. IOC market orders on thin books often finish CANCELED or
+// EXPIRED with a positive filled quantity; treating those as hard failures
+// would dead-loop retries on the same deterministic client id.
+func fillAccepted(o exchange.Order) bool {
+	if o.Status == "FILLED" {
+		return true
+	}
+	switch o.Status {
+	case "CANCELED", "EXPIRED":
+		return o.FilledQty.IsPositive()
+	}
+	return false
+}
+
 func (e *Engine) syncPositions(ctx context.Context, now time.Time) (map[string]statestore.Position, error) {
 	if e.cfg.DryRun || e.ex == nil {
 		m, err := e.st.GetPositions(e.cfg.StrategyID)
@@ -155,8 +170,12 @@ func (e *Engine) applyState(ctx context.Context, state proto.StateResponse, now 
 		if t.TargetPos == 0 {
 			continue
 		}
-		n := e.cfg.PerSymbolNotionalUSDT
-		if n.IsZero() {
+		// Both sizing modes scale by the symbol's target weight: equity mode
+		// uses equity × weight; fixed-notional mode treats the configured
+		// amount as the full-allocation per-strategy notional, so portfolio
+		// strategies cannot stack the full amount on every symbol.
+		n := e.cfg.PerSymbolNotionalUSDT.Mul(decimal.NewFromFloat(t.Weight))
+		if e.cfg.PerSymbolNotionalUSDT.IsZero() {
 			n = equity.Mul(decimal.NewFromFloat(t.Weight))
 		}
 		if n.IsNegative() {
@@ -373,12 +392,15 @@ func (e *Engine) openPositionQty(ctx context.Context, symbol string, target int,
 	if err != nil {
 		return fmt.Errorf("open %s: %w", symbol, err)
 	}
-	if order.Status != "FILLED" {
+	if !fillAccepted(order) {
 		return fmt.Errorf("open %s order %s not filled (status %s)", symbol, order.ClientOrderID, order.Status)
 	}
 	filled := order.FilledQty
 	if filled.IsZero() {
 		filled = qty
+	}
+	if order.Status != "FILLED" {
+		e.Log.Warn("open partially executed", "symbol", symbol, "qty", filled.String(), "status", order.Status)
 	}
 	_ = e.st.UpsertPosition(e.cfg.StrategyID, statestore.Position{Symbol: symbol, Side: target, Qty: filled.String(), EntryPx: order.AvgPrice.String(), UpdatedAt: now})
 	return nil
@@ -462,7 +484,7 @@ func (e *Engine) resizePosition(ctx context.Context, symbol string, side int, cu
 		return err
 	}
 	order, err := e.placeIdempotent(ctx, req, now, "resize")
-	if err == nil && order.Status != "FILLED" {
+	if err == nil && !fillAccepted(order) {
 		err = fmt.Errorf("order %s not filled (status %s)", order.ClientOrderID, order.Status)
 	}
 	if err != nil {
@@ -526,6 +548,9 @@ func (e *Engine) closePosition(ctx context.Context, symbol string, curSide int, 
 		return fmt.Errorf("close %s: %w", symbol, err)
 	}
 	if order.Status != "FILLED" {
+		if order.FilledQty.IsPositive() {
+			return fmt.Errorf("close %s partially filled (%s of %s, status %s); remainder retried next cycle", symbol, order.FilledQty.String(), baseQty.String(), order.Status)
+		}
 		return fmt.Errorf("close %s order %s not filled (status %s)", symbol, order.ClientOrderID, order.Status)
 	}
 	if err := e.verifyFlat(ctx, symbol); err != nil {
@@ -574,12 +599,15 @@ func (e *Engine) openPosition(ctx context.Context, symbol string, target int, no
 	if err != nil {
 		return fmt.Errorf("open %s: %w", symbol, err)
 	}
-	if order.Status != "FILLED" {
+	if !fillAccepted(order) {
 		return fmt.Errorf("open %s order %s not filled (status %s)", symbol, order.ClientOrderID, order.Status)
 	}
 	filled := order.FilledQty
 	if filled.IsZero() {
 		filled = qty
+	}
+	if order.Status != "FILLED" {
+		e.Log.Warn("open partially executed", "symbol", symbol, "qty", filled.String(), "status", order.Status)
 	}
 	_ = e.st.UpsertPosition(e.cfg.StrategyID, statestore.Position{Symbol: symbol, Side: target, Qty: filled.String(), EntryPx: order.AvgPrice.String(), UpdatedAt: now})
 	return nil
@@ -637,6 +665,11 @@ func (e *Engine) placeIdempotent(ctx context.Context, req exchange.OrderRequest,
 	}
 	order, err := e.ex.PlaceOrder(ctx, req)
 	if err == nil {
+		// Futures venues acknowledge MARKET orders with a non-terminal
+		// status (NEW) while the matcher works; wait briefly for the terminal
+		// state so callers see fills within this cycle instead of erroring
+		// and re-entering on the next poll.
+		order = e.awaitOrderTerminal(ctx, order)
 		e.recordOrder(order, reason, now)
 		return order, nil
 	}
@@ -659,6 +692,38 @@ func (e *Engine) placeIdempotent(ctx context.Context, req exchange.OrderRequest,
 	return exchange.Order{}, err
 }
 
+// orderTerminal reports whether the status is final.
+func orderTerminal(status string) bool {
+	switch status {
+	case "FILLED", "CANCELED", "EXPIRED", "REJECTED":
+		return true
+	}
+	return false
+}
+
+// awaitOrderTerminal polls the exchange by client id until the order reaches
+// a terminal status or the wait budget is exhausted; the last observed state
+// is returned either way.
+func (e *Engine) awaitOrderTerminal(ctx context.Context, order exchange.Order) exchange.Order {
+	if orderTerminal(order.Status) || e.cfg.DryRun {
+		return order
+	}
+	deadline := time.Now().Add(6 * time.Second)
+	for {
+		time.Sleep(500 * time.Millisecond)
+		o, err := e.ex.QueryByClientID(ctx, order.Symbol, order.ClientOrderID)
+		if err == nil {
+			order = o
+			if orderTerminal(o.Status) {
+				return o
+			}
+		}
+		if time.Now().After(deadline) {
+			return order
+		}
+	}
+}
+
 func (e *Engine) recordOrder(order exchange.Order, reason string, now time.Time) {
 	prev, existed, _ := e.st.GetIntent(e.cfg.StrategyID, order.ClientOrderID)
 	intent := statestore.OrderIntent{
@@ -672,11 +737,23 @@ func (e *Engine) recordOrder(order exchange.Order, reason string, now time.Time)
 		intent.CreatedAt = prev.CreatedAt
 	}
 	_ = e.st.UpsertIntent(intent)
-	if order.FilledQty.IsPositive() && (!existed || (prev.Status != "FILLED" && prev.Status != "PARTIALLY_FILLED")) {
-		_ = e.st.InsertFill(statestore.Fill{
-			Symbol: order.Symbol, OrderID: order.ExchangeOrderID, ClientOrderID: order.ClientOrderID,
-			Side: order.Side, Price: order.AvgPrice.String(), Qty: order.FilledQty.String(), Time: now,
-		})
+	// Record only the newly executed quantity so a PARTIALLY_FILLED ->
+	// FILLED progression does not double-count or drop the remainder.
+	if order.FilledQty.IsPositive() {
+		prevFilled := decimal.Zero
+		if existed {
+			prevFilled = parseDec(prev.FilledQty)
+		}
+		if !existed || order.FilledQty.GreaterThan(prevFilled) {
+			delta := order.FilledQty
+			if prevFilled.IsPositive() {
+				delta = order.FilledQty.Sub(prevFilled)
+			}
+			_ = e.st.InsertFill(statestore.Fill{
+				Symbol: order.Symbol, OrderID: order.ExchangeOrderID, ClientOrderID: order.ClientOrderID,
+				Side: order.Side, Price: order.AvgPrice.String(), Qty: delta.String(), Time: now,
+			})
+		}
 	}
 }
 
@@ -718,7 +795,7 @@ func (e *Engine) flattenAll(ctx context.Context, now time.Time, seed string) err
 		if err != nil {
 			return fmt.Errorf("flatten %s: %w", sym, err)
 		}
-		if order.Status != "FILLED" {
+		if !fillAccepted(order) {
 			return fmt.Errorf("flatten %s order %s not filled (status %s)", sym, order.ClientOrderID, order.Status)
 		}
 	}

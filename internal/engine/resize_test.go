@@ -207,7 +207,8 @@ func TestResizeNotAppliedInPerSymbolMode(t *testing.T) {
 	if err := eng.Step(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if ex.callCount() != 1 || !ex.calls[0].Qty.Equal(decimal.RequireFromString("1")) {
+	// Fixed-notional sizing scales by weight: 100 x 0.5 / price 100 = 0.5.
+	if ex.callCount() != 1 || !ex.calls[0].Qty.Equal(decimal.RequireFromString("0.5")) {
 		t.Fatalf("open: calls=%d %+v", ex.callCount(), ex.calls)
 	}
 	clk.t = clk.t.Add(30 * time.Minute)
