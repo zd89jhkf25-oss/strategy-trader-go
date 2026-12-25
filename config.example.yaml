@@ -16,6 +16,8 @@ profiles:
       api_key: "..."         # ⚠️ exchange API key — trade permission only, withdrawals disabled
       api_secret: "..."
       passphrase: ""         # OKX only
+      # base_url: ""         # optional: point at the exchange testnet/demo, e.g.
+      #                      # "https://demo-fapi.binance.com" for Binance Futures Testnet
     trading:
       mode: "equity_weight"          # equity_weight (default) | fixed_notional
       fixed_notional_usdt: 0         # only for fixed_notional mode

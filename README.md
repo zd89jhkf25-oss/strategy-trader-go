@@ -19,7 +19,7 @@ An open-source strategy-following trading client: after you subscribe to a strat
 
    ![Setup wizard](docs/screenshots/setup.png)
 
-3. **Dry-run first, then go live**: `dry_run` is enabled by default (log only, no real orders). Click "Verify connection" until all checks pass, then switch dry-run off and start following.
+3. **Dry-run first, then the exchange demo, live last**: `dry_run` is enabled by default (log only, no real orders). Click "Verify connection" until all checks pass and watch a few signal cycles to confirm everything behaves as expected. We recommend running on the exchange's **demo / testnet** next — for Binance Futures Testnet set `exchange.base_url: "https://demo-fapi.binance.com"` in `config.yaml` — and only switch to real money once you are comfortable with how orders are placed and reconciled.
 
 > The strategy service address is **https://api.btcaxiom.dpdns.org/** — the service officially launches on **February 1, 2027**; subscriptions are not available before that date.
 
@@ -151,6 +151,9 @@ strategy-trader -headless                     # serve the local UI only, do not 
 
 **Where do I get the token?**
 Subscribe to a strategy on the official site, then click "Generate token" on the account page and paste it into the client. One token is bound to one strategy — subscribe to several strategies and create one token per strategy, each in its own profile.
+
+**How should I roll it out safely?**
+Run `dry_run` first and watch a few signal cycles; then run on the exchange demo/testnet (e.g. Binance Futures Testnet via `exchange.base_url`) to verify real order placement, reduce-only closes and reconciliation; only switch to live money when you are comfortable.
 
 **What happens on network outage / restart / crash?**
 Orders use deterministic idempotent IDs: on recovery the client queries before sending and reconciles against actual exchange positions, so it never double-enters; a missed signal is caught on the next cycle.
