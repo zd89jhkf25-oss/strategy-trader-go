@@ -122,7 +122,33 @@ func SetupLogging(ring *LogRing, logPath string) {
 }
 
 // NewProfileLogger returns a logger that feeds exactly one profile's ring
-// (the UI log panel for that profile).
+// (the UI log panel for that profile) and also mirrors every record into the
+// process default logger, so CLI `run` surfaces engine errors on stderr and
+// in strategy-trader.log instead of only inside the UI.
 func NewProfileLogger(ring *LogRing) *slog.Logger {
-	return slog.New(fanoutHandler{ring: ring})
+	inner := slog.New(fanoutHandler{ring: ring}).Handler()
+	return slog.New(mirrorHandler{ring: fanoutHandler{ring: ring}, mirror: inner})
+}
+
+// mirrorHandler writes each record through two handlers without reformatting.
+type mirrorHandler struct {
+	ring   slog.Handler
+	mirror slog.Handler
+}
+
+func (h mirrorHandler) Enabled(ctx context.Context, level slog.Level) bool {
+	return h.ring.Enabled(ctx, level) || h.mirror.Enabled(ctx, level)
+}
+
+func (h mirrorHandler) Handle(ctx context.Context, rec slog.Record) error {
+	_ = h.ring.Handle(ctx, rec.Clone())
+	return h.mirror.Handle(ctx, rec.Clone())
+}
+
+func (h mirrorHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return mirrorHandler{ring: h.ring.WithAttrs(attrs), mirror: h.mirror.WithAttrs(attrs)}
+}
+
+func (h mirrorHandler) WithGroup(name string) slog.Handler {
+	return mirrorHandler{ring: h.ring.WithGroup(name), mirror: h.mirror.WithGroup(name)}
 }
