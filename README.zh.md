@@ -14,7 +14,7 @@
 
 ## 三步上手
 
-1. **下载并运行**：从 [Releases](https://github.com/zd89jhkf25-oss/strategy-trader-go/releases) 下载对应平台的程序并运行，浏览器会自动打开操作页面（无需命令行）；
+1. **源码构建并运行**：`go install github.com/zd89jhkf25-oss/strategy-trader-go@latest && strategy-trader`（或克隆仓库后 `go run .`）——浏览器会自动打开本地操作页面；
 2. **填 3 项配置**：策略服务地址 `https://api.btcaxiom.dpdns.org/`、你的策略 token（服务开放后在官网账号页生成）、你的交易所 API 密钥（建议只开交易权限的专用子账户）；
 
    ![设置向导](docs/screenshots/setup.png)
@@ -96,27 +96,16 @@
 - 订阅到期 → 立即停止开新仓，24 小时宽限期后默认 `reduceOnly` 全平（可改为保留）；
 - 硬性风控：30 分钟线策略杠杆 1 倍（日频策略按策略参数下发）、可选总名义上限、交易所最小下单量校验、连续失败自动停机。
 
-## 快速开始（三种方式）
+## 快速开始（两种方式）
 
-### 方式一：下载可执行文件（推荐）
-
-从 [Releases](https://github.com/zd89jhkf25-oss/strategy-trader-go/releases) 下载你平台的压缩包，解压后直接运行：
-
-```bash
-./strategy-trader            # macOS / Linux（macOS 首次运行需在系统设置中允许）
-strategy-trader.exe          # Windows
-```
-
-浏览器自动打开操作页面，按页面引导完成配置。
-
-### 方式二：go install
+### 方式一：go install
 
 ```bash
 go install github.com/zd89jhkf25-oss/strategy-trader-go@latest
 strategy-trader
 ```
 
-### 方式三：源码运行
+### 方式二：源码运行
 
 ```bash
 git clone https://github.com/zd89jhkf25-oss/strategy-trader-go
@@ -189,6 +178,10 @@ go build ./... && go test ./...
 ```
 
 纯标准库 + `shopspring/decimal` + `yaml.v3`，无 CGO、无前端构建链（页面为内嵌单文件 HTML）。目录：`internal/engine`（执行引擎）、`internal/exchange`（三所适配器）、`internal/api`（策略服务客户端）、`internal/gui`+`internal/webui`（本地界面）、`internal/state`（本地状态）。
+
+## 免责声明
+
+本软件按**"现状"（AS IS）**提供，不附带任何明示或默示的担保。**客户端代码可能存在缺陷（bug），请自行排查、测试并完善后再使用**；因程序缺陷或跟随任何策略产生的资金损失，作者概不负责。
 
 ## License
 

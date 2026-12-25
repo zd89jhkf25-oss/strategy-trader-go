@@ -14,7 +14,7 @@ An open-source strategy-following trading client: after you subscribe to a strat
 
 ## Three-step quick start
 
-1. **Download and run**: grab the build for your platform from [Releases](https://github.com/zd89jhkf25-oss/strategy-trader-go/releases) and run it — the browser opens the local control page automatically (no command line needed).
+1. **Build and run**: `go install github.com/zd89jhkf25-oss/strategy-trader-go@latest && strategy-trader` — or clone the repo and `go run .`. The browser opens the local control page automatically.
 2. **Fill in 3 things**: the strategy service address `https://api.btcaxiom.dpdns.org/`, your strategy token (generate it on your account page once the service opens), and your exchange API key (recommend a dedicated sub-account with trading permission only).
 
    ![Setup wizard](docs/screenshots/setup.png)
@@ -96,27 +96,16 @@ Execution discipline (built in, nothing to configure):
 - Subscription expiry → no new entries immediately; after a 24-hour grace period positions are flattened with `reduceOnly` orders by default (can be set to `hold`);
 - Hard risk limits: 1x leverage for 30m strategies (daily strategies follow the leverage in the strategy policy), optional total-notional cap, exchange minimum-quantity validation, auto-halt after repeated failures.
 
-## Getting started (three ways)
+## Getting started (two ways)
 
-### 1. Download the binary (recommended)
-
-Download the archive for your platform from [Releases](https://github.com/zd89jhkf25-oss/strategy-trader-go/releases), unpack and run:
-
-```bash
-./strategy-trader            # macOS / Linux (on macOS allow it in System Settings on first launch)
-strategy-trader.exe          # Windows
-```
-
-The browser opens the control page automatically — just follow the wizard.
-
-### 2. go install
+### 1. go install
 
 ```bash
 go install github.com/zd89jhkf25-oss/strategy-trader-go@latest
 strategy-trader
 ```
 
-### 3. From source
+### 2. From source
 
 ```bash
 git clone https://github.com/zd89jhkf25-oss/strategy-trader-go
@@ -189,6 +178,10 @@ go build ./... && go test ./...
 ```
 
 Stdlib + `shopspring/decimal` + `yaml.v3`; no CGO, no frontend build chain (the page is a single embedded HTML file). Layout: `internal/engine` (execution engine), `internal/exchange` (Binance/Gate/OKX adapters), `internal/api` (strategy-service client), `internal/gui` + `internal/webui` (local UI), `internal/state` (local state).
+
+## Disclaimer
+
+This software is provided **"as is"**, without warranty of any kind. The client code may contain bugs — review, test and harden it yourself before using it with real money. The authors accept no liability for any financial loss arising from software defects or from following any strategy.
 
 ## License
 
