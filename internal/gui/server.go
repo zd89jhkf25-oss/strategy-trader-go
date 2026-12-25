@@ -93,6 +93,12 @@ func (s *Server) URL() string {
 	return fmt.Sprintf("http://%s/#token=%s", s.ln.Addr().String(), s.token)
 }
 
+// RedactedURL returns the page URL with the token masked, safe for logs. The
+// token is delivered only via the URL fragment and the headless stdout print.
+func (s *Server) RedactedURL() string {
+	return fmt.Sprintf("http://%s/#token=%s", s.ln.Addr().String(), maskedSecret)
+}
+
 // Quit is closed exactly once when the UI requests process shutdown.
 func (s *Server) Quit() <-chan struct{} { return s.quit }
 
